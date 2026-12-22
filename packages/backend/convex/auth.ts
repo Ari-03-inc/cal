@@ -6,8 +6,9 @@ import { betterAuth } from "better-auth/minimal";
 import { ConvexError } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { ActionCtx, QueryCtx } from "./_generated/server";
 import authConfig from "./auth.config";
+import type { SessionUser, SignIn } from "./oauth/authorize";
 
 /*
  * Sign-in is Better Auth with Google, running inside Convex (research/11). Devices keep
@@ -83,3 +84,23 @@ export async function requireUserId(ctx: Pick<QueryCtx, "auth" | "db">) {
   if (!user) throw new ConvexError({ code: "NOT_AUTHENTICATED" });
   return user._id;
 }
+
+/** Who is signed in to Cal in the browser making a request, for the consent page (oauth/). */
+export const browserSignIn = (ctx: ActionCtx): SignIn => ({
+  async user(headers): Promise<SessionUser | null> {
+    const session = await createAuth(ctx).api.getSession({ headers });
+    if (!session) return null;
+    return ctx.runQuery(internal.oauth.store.userByAuthId, { authId: session.user.id });
+  },
+  async start(returnTo) {
+    const { headers, response } = await createAuth(ctx).api.signInSocial({
+      body: { provider: "google", callbackURL: returnTo },
+      returnHeaders: true,
+    });
+    if (!response.url) throw new Error("Google sign-in gave no address");
+    const answer = new Headers({ Location: response.url, "Cache-Control": "no-store" });
+    // Google's answer is accepted only from the browser that has these.
+    for (const cookie of headers.getSetCookie()) answer.append("Set-Cookie", cookie);
+    return new Response(null, { status: 302, headers: answer });
+  },
+});

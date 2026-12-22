@@ -1,4 +1,9 @@
-import { type SyncedRow, type SyncedTable, syncedTables } from "@cal/backend/sync";
+import {
+  meetingNoteProblem,
+  type SyncedRow,
+  type SyncedTable,
+  syncedTables,
+} from "@cal/backend/sync";
 import type { SqlDatabase, SqlRow, SqlValue } from "./db";
 
 export type Row<T extends SyncedTable> = SyncedRow<T>;
@@ -52,6 +57,8 @@ export class LocalStore {
   readonly device: string;
   private clock: number;
   private readonly listeners = new Set<(change: StoreChange) => void>();
+  // The tables changed so far by the `transaction` under way.
+  private changing?: Set<SyncedTable>;
   private readonly now: () => number;
   private readonly newId: () => string;
 
@@ -111,11 +118,35 @@ export class LocalStore {
       .map((row) => fromSql(row) as Row<T>);
   }
 
+  /**
+   * Runs `fn`'s reads and local writes as one database transaction: all of them are kept,
+   * or none if it throws, and listeners hear of them once, after the commit. `fn` must be
+   * synchronous, so nothing else can come between its reads and its writes. A call inside
+   * another joins it.
+   */
+  transaction<R>(fn: () => R): R {
+    if (this.changing) return fn();
+    const tables = new Set<SyncedTable>();
+    this.changing = tables;
+    let result: { value: R } | undefined;
+    try {
+      this.db.transaction(() => {
+        result = { value: fn() };
+      });
+    } finally {
+      this.changing = undefined;
+    }
+    if (tables.size) this.emit({ tables, local: true });
+    if (!result) throw new Error("The transaction didn't run");
+    return result.value;
+  }
+
   insert<T extends SyncedTable>(table: T, row: NewRow<T>) {
     const uuid = row.uuid ?? this.newId();
     this.write(table, () => {
       const time = this.tick(0);
       const data = { ...toData(row), uuid, created_at: time, updated_at: time };
+      checkFields(table, data);
       this.apply("PUT", table, uuid, data);
       this.enqueue("PUT", table, uuid, data);
     });
@@ -128,6 +159,7 @@ export class LocalStore {
       const current = this.rawRow(table, uuid);
       if (!current) return false;
       const data = { ...toData(patch), updated_at: this.tick(Number(current.updated_at)) };
+      checkFields(table, data);
       this.apply("PATCH", table, uuid, data);
       this.enqueue("PATCH", table, uuid, data);
       return true;
@@ -136,12 +168,81 @@ export class LocalStore {
 
   // Deletes a record. Returns false if the record doesn't exist here.
   remove(table: SyncedTable, uuid: string) {
-    return this.write(table, () => {
-      if (!this.rawRow(table, uuid)) return false;
-      this.apply("DELETE", table, uuid, null);
-      this.enqueue("DELETE", table, uuid, null);
-      return true;
+    return this.write(
+      table,
+      () => this.rawRow(table, uuid) !== undefined && this.erase(table, uuid),
+    );
+  }
+
+  // Deletes a record the user has, even one this device hasn't pulled (yet). Returns false
+  // if it was deleted already.
+  removeUnseen(table: SyncedTable, uuid: string) {
+    return this.write(table, () => !this.isDeleted(table, uuid) && this.erase(table, uuid));
+  }
+
+  /*
+   * What was written to the record and not sent yet goes with it, so its contents never leave
+   * the device. The delete is sent all the same: it carries no fields, and an earlier write
+   * may be on its way to the server without a reply so far.
+   */
+  private erase(table: SyncedTable, uuid: string) {
+    this.apply("DELETE", table, uuid, null);
+    this.db.run("DELETE FROM _outbox WHERE tbl = ? AND uuid = ?", [table, uuid]);
+    this.enqueue("DELETE", table, uuid, null);
+    return true;
+  }
+
+  // Whether a record with this uuid was deleted, here or on the server. Deletes are final,
+  // so it can never be inserted again. (A server row with `seq` 0 never existed.)
+  isDeleted(table: SyncedTable, uuid: string) {
+    return (
+      this.db.all(
+        `SELECT 1 FROM _server WHERE tbl = ? AND uuid = ? AND row IS NULL AND seq > 0
+         UNION ALL SELECT 1 FROM _outbox WHERE tbl = ? AND uuid = ? AND op = 'DELETE' LIMIT 1`,
+        [table, uuid, table, uuid],
+      ).length > 0
+    );
+  }
+
+  // Whether `markProposalsApplied` was given this proposal, on this device.
+  isProposalApplied(id: string) {
+    return this.db.all("SELECT 1 FROM _applied_proposals WHERE id = ?", [id]).length > 0;
+  }
+
+  // Remembers proposals as used: all of them, or none if any was already used or it throws.
+  // Never synced.
+  markProposalsApplied(ids: readonly string[]) {
+    this.transaction(() => {
+      for (const id of new Set(ids)) {
+        if (this.isProposalApplied(id)) throw new Error(`Proposal ${id} was already applied`);
+        this.db.run("INSERT INTO _applied_proposals (id) VALUES (?)", [id]);
+      }
     });
+  }
+
+  /**
+   * The id this device claims a remote proposal with, made on first use and kept until
+   * `forgetProposalClaim`, over restarts too: whoever asks the server again with the same id
+   * is the same claimant. It belongs to the user signed in when it was made.
+   */
+  proposalClaim(id: string) {
+    this.db.run(
+      "INSERT INTO _proposal_claims (id, user, claim_id) VALUES (?, ?, ?) ON CONFLICT (id, user) DO NOTHING",
+      [id, this.user ?? "", this.newId()],
+    );
+    return this.savedProposalClaim(id) ?? "";
+  }
+
+  savedProposalClaim(id: string) {
+    const [row] = this.db.all("SELECT claim_id FROM _proposal_claims WHERE id = ? AND user = ?", [
+      id,
+      this.user ?? "",
+    ]);
+    return row && String(row.claim_id);
+  }
+
+  forgetProposalClaim(id: string) {
+    this.db.run("DELETE FROM _proposal_claims WHERE id = ? AND user = ?", [id, this.user ?? ""]);
   }
 
   pending(limit: number): PendingOp[] {
@@ -175,6 +276,9 @@ export class LocalStore {
     this.db.transaction(() => {
       for (const id of confirm) this.db.run("DELETE FROM _outbox WHERE id = ?", [id]);
       for (const record of records) {
+        // A newer server may send tables this client lacks. A schema upgrade resets
+        // the cursor, so those rows will be pulled again when we can store them.
+        if (!Object.hasOwn(syncedTables, record.table)) continue;
         tables.add(record.table);
         const stored = this.db.all("SELECT seq FROM _server WHERE tbl = ? AND uuid = ?", [
           record.table,
@@ -206,8 +310,10 @@ export class LocalStore {
   /**
    * Gives up on an outbox entry the server keeps refusing: keeps it in `_rejected` so
    * nothing is lost, and rebuilds its record without it so the device matches the server.
+   * One that has left the outbox meanwhile, with its record deleted, is not kept.
    */
   reject(op: PendingOp, error: string) {
+    if (this.db.all("SELECT 1 FROM _outbox WHERE id = ?", [op.id]).length === 0) return;
     this.db.transaction(() => {
       this.db.run(
         "INSERT INTO _rejected (op, tbl, uuid, data, error, at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -262,17 +368,17 @@ export class LocalStore {
       for (const record of records) this.rebuild(parseTable(record.tbl), String(record.uuid));
       this.setMeta("user", userId);
     });
-    if (previous) this.emit({ tables: new Set(tableNames), local: false });
+    // On the first sign-in the records stay as they were, but whose they are is news too.
+    this.emit({ tables: new Set(previous ? tableNames : []), local: false });
   }
 
   // Runs a local write in a transaction and notifies listeners if it changed anything.
   private write<R>(table: SyncedTable, fn: () => R) {
-    let result: R | undefined;
-    this.db.transaction(() => {
-      result = fn();
+    return this.transaction(() => {
+      const result = fn();
+      if (result !== false) this.changing?.add(table);
+      return result;
     });
-    if (result !== false) this.emit({ tables: new Set([table]), local: true });
-    return result as R;
   }
 
   /*
@@ -395,11 +501,23 @@ function migrate(db: SqlDatabase) {
     db.run(
       "CREATE TABLE IF NOT EXISTS _parked_server (user TEXT NOT NULL, tbl TEXT NOT NULL, uuid TEXT NOT NULL, seq INTEGER NOT NULL, row TEXT, PRIMARY KEY (user, tbl, uuid))",
     );
+    // Proposals already applied on this device; see `markProposalsApplied`.
+    db.run("CREATE TABLE IF NOT EXISTS _applied_proposals (id TEXT PRIMARY KEY NOT NULL)");
+    // Claims on remote proposals that the server may still count; see `proposalClaim`.
+    db.run(
+      "CREATE TABLE IF NOT EXISTS _proposal_claims (id TEXT NOT NULL, user TEXT NOT NULL, claim_id TEXT NOT NULL, PRIMARY KEY (id, user))",
+    );
     db.run("CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)");
     db.run(
       "CREATE TABLE IF NOT EXISTS _rejected (id INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT NOT NULL, tbl TEXT NOT NULL, uuid TEXT NOT NULL, data TEXT, error TEXT NOT NULL, at INTEGER NOT NULL)",
     );
   });
+}
+
+// Refuses what the server would, before it is saved here.
+function checkFields(table: SyncedTable, data: SqlRow) {
+  const wrong = table === "meeting_notes" ? meetingNoteProblem(data) : undefined;
+  if (wrong) throw new RangeError(`${wrong.field} of a synced summary ${wrong.problem}`);
 }
 
 // Field values as SQLite stores them; `undefined` fields are left out.

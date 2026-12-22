@@ -1,9 +1,32 @@
-import type { CalendarSet, DataSource, SetChoice } from "@cal/app-core";
+import type {
+  AiCompletionResult,
+  AiConnectionPublic,
+  AiErrorInfo,
+  AiPrivacyPrefs,
+  AiRole,
+  AiRunRequest,
+  AiState,
+  AiStreamEvent,
+  ByokProviderId,
+  ModelRef,
+} from "@cal/ai";
+import type {
+  ApplicableProposal,
+  CalendarSet,
+  DataSource,
+  ProposalLedger,
+  ProposalOptions,
+  ProposalReply,
+  SerializedEntry,
+  SetChoice,
+} from "@cal/app-core";
 import type { SyncedTable } from "@cal/backend/sync";
 import type { CalendarSource } from "@cal/calendar-source";
 import type { DayKey } from "@cal/domain";
 
 import type { AuthState, SyncStatus } from "@cal/sync";
+import type { McpBridge } from "./mcp";
+import type { MeetingsBridge } from "./meetings";
 
 export type { AuthState, SyncStatus };
 
@@ -27,6 +50,18 @@ export interface CalBridge {
   platform: NodeJS.Platform;
   config: AppConfig;
   data: DataSource;
+  // Applies a proposal in main, in one database transaction no other window can come
+  // between (main/proposals.ts). Resolves with an error rather than rejecting with it; the
+  // window's data source (lib/source.ts) throws it again.
+  applyProposal(proposal: ApplicableProposal, options?: ProposalOptions): Promise<ProposalReply>;
+  // Runs `listener` with the undo step of a proposal the capture panel applied: the panel
+  // is gone by then, so the main window is where ⌘Z takes it back.
+  onHistoryRecord(listener: (entry: SerializedEntry) => void): () => void;
+  // An assistant's change waits for a turn between this window's own edits: `listener` gets
+  // its id, and `takeHistoryTurn`, called from inside the undo history's queue, makes it.
+  // Resolves with its undo step, or undefined when nothing was written (main/mcp/turns.ts).
+  onHistoryTurn(listener: (id: number) => void): () => void;
+  takeHistoryTurn(id: number): Promise<SerializedEntry | undefined>;
   auth: {
     state(): Promise<AuthState>;
     // Resolves with the new state, or rejects with a message the window can show.
@@ -43,6 +78,10 @@ export interface CalBridge {
     onChange(listener: (status: SyncStatus) => void): () => void;
   };
   calendar: CalendarSource;
+  ai: AiBridge;
+  meetings: MeetingsBridge;
+  // AI assistants' access to Cal on this Mac.
+  mcp: McpBridge;
   // Opens the call at `url` in its app (Zoom), else in the browser. False when `url`
   // isn't a call Cal knows.
   joinMeeting(url: string): Promise<boolean>;
@@ -66,6 +105,9 @@ export interface CalBridge {
   // Runs `listener` when the menu bar or a notification asks the window for a day, and
   // at once with one asked for before the window was there.
   onReveal(listener: (target: RevealTarget) => void): () => void;
+  // Runs `listener` with each proposal whose link is opened (main/mcp/links.ts), and at once
+  // with those opened before anyone was listening.
+  onProposal(listener: (proposalId: string) => void): () => void;
   // Runs `listener` when the window is about to close or the app to quit. The window
   // stays open until every listener's promise settles, so unsaved text can be written.
   onClosing(listener: () => Promise<void>): () => void;
@@ -85,13 +127,58 @@ export interface CalBridge {
   };
 }
 
-// What the menu bar item, call notifications and the morning summary follow.
+/*
+ * AI connections, models and requests (main/ai). Main holds the API keys: they go in
+ * through `connectApiKey` and never come back out. A call that fails rejects with a plain
+ * AiErrorInfo, so check `code`; it isn't an Error.
+ */
+export interface AiBridge {
+  state(): Promise<AiState>;
+  setEnabled(enabled: boolean): Promise<AiState>;
+  // null goes back to letting Cal choose. No `effort` means the provider's default.
+  setDefaultModel(role: AiRole, model: ModelRef | null, effort?: string): Promise<AiState>;
+  toggleFavorite(model: ModelRef): Promise<AiState>;
+  setPrivacy(patch: Partial<AiPrivacyPrefs>): Promise<AiState>;
+  // Checks the key by listing its models, which is free.
+  connectApiKey(input: {
+    provider: ByokProviderId;
+    apiKey: string;
+    label?: string;
+  }): Promise<AiConnectionPublic>;
+  // Signs in with ChatGPT in the browser; ends when the user is back or gives up. With an
+  // id, signs that connection in again. Refused unless `chatGptOAuthEnabled`.
+  connectChatGpt(connectionId?: string): Promise<AiConnectionPublic>;
+  // Uses the Claude Code signed in on this Mac. Refused unless `claudeAgentEnabled`.
+  connectClaudeAgent(): Promise<AiConnectionPublic>;
+  // Gives up on either; its call then rejects with "cancelled".
+  cancelConnect(): Promise<void>;
+  // Shows Settings > AI in the main window, from the capture panel.
+  openSettings(): Promise<void>;
+  // Removes the connection and its key here, whatever happens elsewhere. The state has a
+  // `notice` when a ChatGPT sign-in couldn't be confirmed as ended at OpenAI too.
+  disconnect(connectionId: string): Promise<AiState>;
+  // Fetches lists over 6 hours old, or all of them with `force`. A failed refresh doesn't
+  // reject: it shows as the connection's `lastError`, and the old models stay.
+  refreshModels(connectionId?: string, options?: { force?: boolean }): Promise<AiState>;
+  clearCache(): Promise<AiState>;
+  clearAllConnections(): Promise<AiState>;
+  run(request: AiRunRequest): Promise<AiCompletionResult>;
+  cancel(requestId: string): Promise<void>;
+  onChange(listener: (state: AiState) => void): () => void;
+  // Text as it is written, then "done" or "error", for requests this window made.
+  onEvent(listener: (event: AiStreamEvent) => void): () => void;
+}
+
+// What the menu bar item, call notifications, the morning summary and Local MCP follow.
 export interface DeskPrefs {
   // Calendars hidden by hand, and the sets main picks from as their hours come round.
   hiddenCalendars: readonly string[];
   calendarSets: readonly CalendarSet[];
   calendarSet: SetChoice;
   showDeclined: boolean;
+  // Calendars whose events don't count as busy, and where new events go.
+  freeCalendars: readonly string[];
+  defaultCalendar: string | null;
   hour12: boolean;
   menuBar: boolean;
   callNotices: boolean;
@@ -107,11 +194,12 @@ export interface CalendarTarget {
   allDay: boolean;
 }
 
-// A day to show, and the event on it to open.
-export interface RevealTarget {
-  day: DayKey;
-  eventId?: string;
-}
+// A day to show, with the event on it to open, or to set up a recording of; a settings
+// page; the recording under way; or a change proposed over Remote MCP, by id.
+export type RevealTarget =
+  | { day: DayKey; eventId?: string; record?: boolean }
+  | { settings: "ai" }
+  | { recording: true };
 
 /*
  * App updates from GitHub Releases (main/updater.ts). Main owns the state and
@@ -168,6 +256,12 @@ export const channels = {
   config: "cal:config",
   data: "cal:data",
   dataChanged: "cal:data-changed",
+  applyProposal: "cal:apply-proposal",
+  historyRecord: "cal:history-record",
+  // The main window asks for capture-panel undo steps recorded while it was closed.
+  historyRecordTake: "cal:history-record-take",
+  historyTurn: "cal:history-turn",
+  historyTurnTake: "cal:history-turn-take",
   auth: "cal:auth",
   authChanged: "cal:auth-changed",
   // A sign-in that came back through the URL scheme failed; the payload is the message.
@@ -176,6 +270,18 @@ export const channels = {
   syncChanged: "cal:sync-changed",
   calendar: "cal:calendar",
   calendarChanged: "cal:calendar-changed",
+  aiCall: "cal:ai",
+  aiChanged: "cal:ai-changed",
+  aiEvent: "cal:ai-event",
+  aiSettings: "cal:ai-settings",
+  meetings: "cal:meetings",
+  meetingsChanged: "cal:meetings-changed",
+  // Apart from the state: ten a second while recording.
+  meetingsLevels: "cal:meetings-levels",
+  transcriptionChanged: "cal:transcription-changed",
+  meetingNotesChanged: "cal:meeting-notes-changed",
+  mcp: "cal:mcp",
+  mcpChanged: "cal:mcp-changed",
   theme: "cal:theme",
   background: "cal:background",
   // Main asks the window to finish up before closing; the window answers when it has.
@@ -201,12 +307,17 @@ export const channels = {
   reveal: "cal:reveal",
   // The window asks for a reveal made before it was listening.
   revealTake: "cal:reveal-take",
+  proposal: "cal:proposal",
+  // The window is listening for links to proposals, and asks for those that came before.
+  proposalTake: "cal:proposal-take",
 } as const;
 
-// A DataSource call sent over IPC: the method name and its arguments.
+// A call to the DataSource, or to its ledger, sent over IPC: the method name and its arguments.
+type DataMethods = Omit<DataSource, "subscribe" | "ledger" | "applyProposal"> &
+  Omit<ProposalLedger, "serialize">;
 export type DataCall = {
-  [K in Exclude<keyof DataSource, "subscribe">]: { method: K; args: Parameters<DataSource[K]> };
-}[Exclude<keyof DataSource, "subscribe">];
+  [K in keyof DataMethods]: { method: K; args: Parameters<DataMethods[K]> };
+}[keyof DataMethods];
 
 export type CalendarCall = {
   [K in Exclude<keyof CalendarSource, "onChange">]: {
@@ -214,6 +325,12 @@ export type CalendarCall = {
     args: Parameters<CalendarSource[K]>;
   };
 }[Exclude<keyof CalendarSource, "onChange">];
+
+type AiMethods = Omit<AiBridge, "onChange" | "onEvent" | "openSettings">;
+export type AiCall = {
+  [K in keyof AiMethods]: { method: K; args: Parameters<AiMethods[K]> };
+}[keyof AiMethods];
+export type AiReply = { ok: true; value: unknown } | { ok: false; error: AiErrorInfo };
 
 export type AuthCall =
   | { method: "state"; args: [] }

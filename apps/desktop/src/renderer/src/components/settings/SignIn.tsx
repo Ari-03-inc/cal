@@ -1,0 +1,67 @@
+import { useState } from "react";
+import { aiErrorMessage } from "../../lib/ai";
+import { Row, RowButton } from "./controls";
+
+/*
+ * Connecting an account that signs in elsewhere: ChatGPT in the browser, or the Claude Code
+ * on this Mac. It waits, can be given up on, and says here what went wrong.
+ */
+
+const isCancelled = (error: unknown) =>
+  typeof error === "object" && error !== null && "code" in error && error.code === "cancelled";
+
+export function useSignIn(connect: () => Promise<unknown>) {
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return {
+    waiting,
+    error,
+    start: async () => {
+      setWaiting(true);
+      setError(null);
+      try {
+        await connect();
+      } catch (reason) {
+        if (!isCancelled(reason)) setError(aiErrorMessage(reason));
+      }
+      setWaiting(false);
+    },
+  };
+}
+
+export function SignInRow({
+  label,
+  note,
+  action,
+  waitingNote,
+  disabled,
+  connect,
+}: {
+  label: string;
+  note: string;
+  // The button's words.
+  action: string;
+  waitingNote: string;
+  disabled?: boolean;
+  connect: () => Promise<unknown>;
+}) {
+  const { waiting, error, start } = useSignIn(connect);
+  return (
+    <div className="border-b border-grid">
+      <Row label={label} note={waiting ? waitingNote : note}>
+        {waiting ? (
+          <RowButton onClick={() => void window.cal.ai.cancelConnect()}>Cancel</RowButton>
+        ) : (
+          <RowButton disabled={disabled} onClick={() => void start()}>
+            {action}
+          </RowButton>
+        )}
+      </Row>
+      {error && (
+        <p role="alert" className="px-3 pb-2 text-small text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

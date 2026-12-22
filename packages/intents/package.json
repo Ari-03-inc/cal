@@ -1,0 +1,21 @@
+{
+  "name": "@cal/intents",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "TZ=UTC bun test",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@cal/backend": "workspace:*",
+    "@cal/domain": "workspace:*",
+    "@cal/nlp": "workspace:*",
+    "@cal/scheduler": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4"
+  }
+}

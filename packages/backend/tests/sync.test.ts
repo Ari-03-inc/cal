@@ -3,6 +3,7 @@ import type { FunctionArgs } from "convex/server";
 import { convexTest } from "convex-test";
 import { api } from "../convex/_generated/api";
 import schema from "../convex/schema";
+import { hasLink, withoutLinks } from "../convex/syncTables";
 
 // convex-test normally uses Vite's import.meta.glob; under bun we list modules by hand.
 const modules = {
@@ -274,5 +275,179 @@ describe("sync:pull", () => {
   test("rejects unauthenticated pulls", async () => {
     const { t } = await setup();
     await expect(t.query(api.sync.pull, { after: 0 })).rejects.toThrow("NOT_AUTHENTICATED");
+  });
+});
+
+test("only the owner can pull a global habit pause", async () => {
+  const { upload, pull, signIn } = await setup();
+  const data = {
+    start_date: "2026-10-21",
+    end_date: "2026-11-03",
+    label: "Trip",
+    created_at: 1,
+    updated_at: 1,
+  };
+  await upload("mac", { op: "PUT", table: "habit_pauses", id: "p", data });
+  expect((await pull(0)).changes).toEqual([
+    { table: "habit_pauses", uuid: "p", seq: 1, row: { ...data, uuid: "p" } },
+  ]);
+  const other = await signIn();
+  expect((await other.pull(0)).changes).toEqual([]);
+});
+
+describe("meeting summaries", () => {
+  const LIMIT = 32 * 1024;
+  const note = (op: "PUT" | "PATCH", data: Op["data"]): Op => ({
+    op,
+    table: "meeting_notes",
+    id: "n1",
+    data,
+  });
+  const fields = (markdown: string) => ({
+    title: "Standup",
+    meeting_started_at: 1,
+    markdown,
+    created_at: 1,
+    updated_at: 1,
+  });
+  const stored = (t: Awaited<ReturnType<typeof setup>>["t"]) =>
+    t.run((ctx) => ctx.db.query("meeting_notes").collect());
+
+  test("are kept up to 32 KiB of UTF-8, and refused over it", async () => {
+    const { t, upload } = await setup();
+    await upload("mac", note("PUT", fields("a".repeat(LIMIT))));
+    expect((await stored(t))[0]?.markdown).toHaveLength(LIMIT);
+    // Fewer characters than the limit, but more bytes.
+    for (const markdown of ["a".repeat(LIMIT + 1), "語".repeat(LIMIT / 3 + 1)]) {
+      await expect(upload("mac", note("PATCH", { markdown, updated_at: 2 }))).rejects.toThrow();
+      const other = await setup();
+      await expect(other.upload("mac", note("PUT", fields(markdown)))).rejects.toThrow();
+      expect(await stored(other.t)).toEqual([]);
+    }
+    expect((await stored(t))[0]?.markdown).toBe("a".repeat(LIMIT));
+  });
+
+  test.each(["title", "template_name", "event_external_id"])(
+    "take a %s of up to 1 KiB of UTF-8",
+    async (name) => {
+      const { t, upload } = await setup();
+      await upload("mac", note("PUT", { ...fields("Notes"), [name]: "a".repeat(1024) }));
+      for (const text of ["a".repeat(1025), "語".repeat(342)]) {
+        await expect(upload("mac", note("PATCH", { [name]: text, updated_at: 2 }))).rejects.toThrow(
+          `${name} of meeting_notes/n1 is over 1024 bytes`,
+        );
+        const other = await setup();
+        await expect(
+          other.upload("mac", note("PUT", { ...fields("Notes"), [name]: text })),
+        ).rejects.toThrow();
+        expect(await stored(other.t)).toEqual([]);
+      }
+      expect(await stored(t)).toMatchObject([{ [name]: "a".repeat(1024) }]);
+    },
+  );
+
+  // Whatever a device's own check let through, for new summaries and changes to them alike.
+  const refused = async (field: string, value: string | number, problem: string) => {
+    const { t, upload } = await setup();
+    const message = `${field} of meeting_notes/n1 ${problem}`;
+    await expect(
+      upload("mac", note("PUT", { ...fields("Notes"), [field]: value })),
+    ).rejects.toThrow(message);
+    expect(await stored(t)).toEqual([]);
+    await upload("mac", note("PUT", fields("Notes")));
+    await expect(upload("mac", note("PATCH", { [field]: value, updated_at: 2 }))).rejects.toThrow(
+      message,
+    );
+    expect(await stored(t)).toMatchObject([fields("Notes")]);
+  };
+
+  test.each(["title", "template_name", "event_external_id", "event_occurrence_date", "markdown"])(
+    "never have a link in their %s",
+    async (field) => {
+      for (const link of [
+        "See https://docs.example.com/plan",
+        "Join zoommtg://zoom.us/join?confno=1",
+        "Call https://calls.unknown.example/r/abc",
+        "[the plan](docs.example.com/plan)",
+        "[the plan](/relative)",
+        "[Agenda](<docs/Private Plan.pdf>)",
+        "[ref]: /private/plan.pdf",
+        "[ref]: <docs/Private Plan.pdf>",
+        "file:/Users/example/Private.pdf",
+        "id-https://example.com/event/1",
+        "www.example.com",
+        "mailto:sam@example.com",
+      ])
+        await refused(field, link, "has a link in it");
+    },
+  );
+
+  test("have a real date and time", async () => {
+    for (const date of ["", "tomorrow", "2026-02-30", "2026-10-28T25:00:00Z", "a".repeat(1000)])
+      await refused("event_occurrence_date", date, "is not a date");
+    for (const date of ["a".repeat(1025)])
+      await refused("event_occurrence_date", date, "is over 1024 bytes");
+    for (const time of [Number.NaN, Number.POSITIVE_INFINITY, 1e300]) {
+      await refused("meeting_started_at", time, "is not a time");
+      await refused("created_at", time, "is not a time");
+    }
+    const { t, upload } = await setup();
+    for (const [at, date] of ["2026-10-28", "2026-10-28T16:30:00.000Z"].entries())
+      await upload(
+        "mac",
+        note(at ? "PATCH" : "PUT", {
+          ...(at ? { updated_at: 2 } : fields("Notes")),
+          event_occurrence_date: date,
+        }),
+      );
+    expect(await stored(t)).toMatchObject([{ event_occurrence_date: "2026-10-28T16:30:00.000Z" }]);
+  });
+
+  test("keep words that only look like a link", async () => {
+    const { t, upload } = await setup();
+    const markdown =
+      "Booking.com and Node.js/Bun at 10:30, note: see [1] (Q3). Ask sam@example.com.";
+    const id = "abc123@google.com/RID=783000000";
+    await upload("mac", note("PUT", { ...fields(markdown), event_external_id: id }));
+    expect(await stored(t)).toMatchObject([{ markdown, event_external_id: id }]);
+    expect(withoutLinks(markdown)).toBe(markdown);
+  });
+
+  test("lose every link a device takes out", () => {
+    expect(withoutLinks("See [the plan](https://a.example/x_(1)), or https://b.example.")).toBe(
+      "See the plan, or (link removed).",
+    );
+    const deepNested = `${"![".repeat(11)}Agenda${"](/plans/10)".repeat(11)}`;
+    expect(withoutLinks(deepNested)).toBe("Agenda");
+    for (const text of [
+      "[![logo](https://a.example/i.png)](https://b.example)",
+      "<https://a.example>",
+      "[a](zoommtg://x)[b](www.b.example)",
+      "msteams:/l/meetup https://x",
+      "[Agenda](<docs/Private Plan.pdf>)",
+      "[ref]: <docs/Private Plan.pdf>",
+      "file:/Users/example/Private.pdf",
+      deepNested,
+    ])
+      expect(hasLink(withoutLinks(text))).toBe(false);
+  });
+
+  test("can't carry anything else, such as a transcript or attendees", async () => {
+    const { t, upload } = await setup();
+    for (const extra of ["transcript", "attendees", "audio_path", "meeting_url"])
+      await expect(
+        upload("mac", note("PUT", { ...fields("Notes"), [extra]: "private" })),
+      ).rejects.toThrow();
+    expect(await stored(t)).toEqual([]);
+  });
+
+  test("are only their owner's", async () => {
+    const { upload, signIn } = await setup();
+    await upload("mac", note("PUT", fields("Notes")));
+    const other = await signIn();
+    expect((await other.pull(0)).changes).toEqual([]);
+    await expect(
+      other.upload("mac", note("PATCH", { markdown: "Mine", updated_at: 9 })),
+    ).rejects.toThrow();
   });
 });

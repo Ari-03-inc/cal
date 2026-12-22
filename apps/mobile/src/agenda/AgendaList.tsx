@@ -25,7 +25,7 @@ const LAST_DAYS = 12;
  * scrolls to its day, and scrolling by hand moves the selected day along.
  */
 export function AgendaList({ bottomInset = 0 }: { bottomInset?: number }) {
-  const { data, today } = useApp();
+  const { data, today, habitToday } = useApp();
   const now = useNow();
   const anchor = useView((state) => state.anchor);
   const span = useView((state) => state.span);
@@ -38,7 +38,7 @@ export function AgendaList({ bottomInset = 0 }: { bottomInset?: number }) {
     toOffsetIso(fromDayKey(addDays(anchor, span))),
   );
 
-  const { tasks, blocks, projects, habits, entries } = data;
+  const { tasks, blocks, projects, habits, entries, pauses, weekStart } = data;
   const days = useMemo(
     () =>
       agendaDays(dayRange(anchor, span), {
@@ -48,11 +48,26 @@ export function AgendaList({ bottomInset = 0 }: { bottomInset?: number }) {
         projects,
         habits,
         entries,
+        pauses,
+        weekStart,
         gridToday: today,
-        today,
+        today: habitToday,
         zone: localTimeZone(),
       }),
-    [anchor, span, events, blocks, tasks, projects, habits, entries, today],
+    [
+      anchor,
+      span,
+      events,
+      blocks,
+      tasks,
+      projects,
+      habits,
+      entries,
+      pauses,
+      weekStart,
+      today,
+      habitToday,
+    ],
   );
   const shown = days.filter((day) => day.day === today || day.day === pinned || !isEmptyDay(day));
 

@@ -7,7 +7,7 @@ import {
   fromDayKey,
   type Habit,
   type HabitEntry,
-  latestEntries,
+  type HabitPause,
   localTimeZone,
   meetingOf,
   type Project,
@@ -16,6 +16,13 @@ import {
   toDayKey,
 } from "@cal/domain";
 import type { DeskPrefs } from "../shared/api";
+import {
+  elapsedText,
+  isActive,
+  type RecordingState,
+  type RecordingWarning,
+  warningText,
+} from "../shared/meetings";
 
 /*
  * What the menu bar and notifications say (main/desk.ts shows it), worked out from the
@@ -94,6 +101,8 @@ export interface DeskData {
   projects: readonly Project[];
   habits: readonly Habit[];
   entries: readonly HabitEntry[];
+  pauses: readonly HabitPause[];
+  weekStart: number;
 }
 
 // Today's agenda on this Mac's clock.
@@ -101,7 +110,6 @@ function todayOf(data: DeskData, now: Date) {
   const today = toDayKey(now);
   const [day] = agendaDays([today], {
     ...data,
-    entries: latestEntries(data.entries),
     gridToday: today,
     today,
     zone: localTimeZone(),
@@ -111,7 +119,7 @@ function todayOf(data: DeskData, now: Date) {
 
 export interface MenuModel {
   // The call to offer: the one on now or next today.
-  join?: { label: string; url: string };
+  join?: { label: string; url: string; eventId: string };
   day: DayKey;
   // All-day events, then what's still to come today.
   rows: { label: string; eventId?: string }[];
@@ -128,7 +136,11 @@ export function menuModel(data: DeskData, now: Date, hour12: boolean): MenuModel
   );
   const meeting = call && meetingOf(call);
   return {
-    join: meeting && { label: `Join ${short(call.title)} (${meeting.service})`, url: meeting.url },
+    join: meeting && {
+      label: `Join ${short(call.title)} (${meeting.service})`,
+      url: meeting.url,
+      eventId: call.id,
+    },
     day: toDayKey(now),
     rows: [
       ...(day?.allDay ?? []).map((event) => ({
@@ -143,6 +155,117 @@ export function menuModel(data: DeskData, now: Date, hour12: boolean): MenuModel
         })),
     ],
   };
+}
+
+export type RecordingAction = "pause" | "resume" | "mute" | "unmute" | "stop" | "keep" | "show";
+
+export interface RecordingMenu {
+  // The menu bar's text while recording, in place of the next event.
+  title: string;
+  // A row without an action only says something.
+  rows: { label: string; action?: RecordingAction }[];
+}
+
+const CUT_SHORT = "The recording was cut short.";
+const STILL_HERE = "Still in this meeting?";
+
+/**
+ * What the menu bar shows and offers for a recording; undefined without one. `trouble` is
+ * why the last thing chosen there didn't work.
+ */
+export function recordingMenu(
+  recording: RecordingState,
+  trouble?: string,
+): RecordingMenu | undefined {
+  const { status, title = "Untitled Meeting", elapsedMs, micMuted, warnings } = recording;
+  const show = { label: "Show Recording Window", action: "show" as const };
+  if (status === "failed")
+    return {
+      title: "Recording stopped",
+      rows: [
+        { label: `${short(title)}: stopped` },
+        { label: recording.error ?? CUT_SHORT },
+        ...(trouble ? [{ label: trouble }] : []),
+        show,
+      ],
+    };
+  if (!isActive(recording)) return undefined;
+  // The first sentence says what is wrong; a menu has no room for the advice after it.
+  const wrong = warnings.map((warning) => warningText(warning).replace(/(?<=\.) .*/, ""));
+  const stop = { label: "Stop Recording", action: "stop" as const };
+  const asking = recording.scheduledEndPrompt;
+  const controls: RecordingMenu["rows"] =
+    status === "starting"
+      ? [{ label: "Starting…" }]
+      : status === "stopping"
+        ? [{ label: "Saving…" }]
+        : [
+            ...(asking
+              ? [{ label: STILL_HERE }, { label: "Keep Recording", action: "keep" as const }, stop]
+              : []),
+            status === "paused"
+              ? { label: "Resume Recording", action: "resume" }
+              : { label: "Pause Recording", action: "pause" },
+            micMuted
+              ? { label: "Unmute My Recording", action: "unmute" }
+              : { label: "Mute My Recording", action: "mute" },
+            ...(asking ? [] : [stop]),
+          ];
+  return {
+    title: `${status === "paused" ? "❙❙" : "●"} ${elapsedText(elapsedMs)}`,
+    rows: [
+      { label: short(title) },
+      ...[...new Set([...(trouble ? [trouble] : []), ...wrong])].map((label) => ({ label })),
+      ...controls,
+      show,
+    ],
+  };
+}
+
+export interface RecordingNotice {
+  // One of a key per recording: a warning that comes and goes is announced once.
+  key: string;
+  title: string;
+  body: string;
+  actions: { label: string; action: RecordingAction }[];
+}
+
+// Warnings worth interrupting for: what is being said now may be lost. A quiet app isn't,
+// as nobody may be talking yet.
+const isCritical = ({ kind, track }: RecordingWarning) =>
+  kind === "write_failed" || (kind === "stalled" && track === "mic");
+
+// What about a recording to notify the user of, who may have closed Cal's window.
+export function recordingNotices(recording: RecordingState): RecordingNotice[] {
+  const { status, title = "Untitled Meeting", warnings, scheduledEndPrompt } = recording;
+  if (status === "failed")
+    return [
+      {
+        key: "failed",
+        title: `Recording stopped: ${short(title)}`,
+        body: recording.error ?? CUT_SHORT,
+        actions: [],
+      },
+    ];
+  const stop = { label: "Stop", action: "stop" as const };
+  return [
+    ...(scheduledEndPrompt
+      ? [
+          {
+            key: "end",
+            title: STILL_HERE,
+            body: `${short(title)} was due to end. Cal is still recording.`,
+            actions: [stop, { label: "Keep Recording", action: "keep" as const }],
+          },
+        ]
+      : []),
+    ...warnings.filter(isCritical).map((warning) => ({
+      key: `${warning.kind}:${warning.track ?? ""}`,
+      title: `Problem recording ${short(title)}`,
+      body: warningText(warning),
+      actions: [stop],
+    })),
+  ];
 }
 
 // How long after its start a call is still announced, to a Mac that was asleep for it.

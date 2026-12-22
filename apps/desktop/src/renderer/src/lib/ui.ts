@@ -8,6 +8,7 @@ import {
   startOfWeek,
   toDayKey,
 } from "@cal/domain";
+import type { MeetingEventRef } from "../../../shared/meetings";
 import { createStore, useStore } from "./store";
 import { sameYear, startOfYear } from "./year";
 
@@ -40,9 +41,15 @@ export type Overlay =
   | "when"
   | "move"
   | "newHabit"
+  | "editHabit"
+  | "pauseHabits"
+  | "habitsOverview"
   | "settings"
   | "zonePicker"
-  | "welcome";
+  | "welcome"
+  | "recordSetup"
+  | "meetingNotes"
+  | "proposal";
 
 export type SettingsSection =
   | "general"
@@ -51,6 +58,8 @@ export type SettingsSection =
   | "zones"
   | "calendars"
   | "account"
+  | "ai"
+  | "meetings"
   | "shortcuts"
   | "about";
 
@@ -62,6 +71,30 @@ export type ZonePickerPurpose =
   | { kind: "travel" }
   | { kind: "event" };
 
+export interface PauseOptions {
+  start?: DayKey;
+  habitUuids?: string[];
+  pauseUuid?: string;
+}
+
+export interface HabitsOverviewOptions {
+  // The habit whose year shows; the first one without it.
+  habitUuid?: string;
+}
+
+export interface MeetingNotesOptions {
+  // The recording to show, without the list of the others; the list and the newest without it.
+  meetingId?: string;
+}
+
+// What the recording about to be set up is of; nothing for one started on its own.
+export interface RecordSetupOptions {
+  title?: string;
+  // The call to join along with it.
+  call?: { url: string; service: string };
+  event?: MeetingEventRef;
+}
+
 export interface UiState {
   view: View;
   // First visible day (days view) or any day of the visible month or year.
@@ -71,6 +104,20 @@ export interface UiState {
   list: ListId;
   selection: Selection | null;
   overlay: Overlay | null;
+  pauseOptions: PauseOptions;
+  habitsOverview: HabitsOverviewOptions;
+  // The habit the "editHabit" overlay edits.
+  editHabitUuid: string | null;
+  meetingNotes: MeetingNotesOptions;
+  // Counts its openings, so one over another shows what it was opened for.
+  meetingNotesKey: number;
+  recordSetup: RecordSetupOptions;
+  // Counts its openings, so one over another starts from a fresh form.
+  recordSetupKey: number;
+  // The change proposed over Remote MCP that the "proposal" overlay reviews.
+  proposalId: string | null;
+  // Counts its openings, so its link followed again loads it again.
+  proposalKey: number;
   // The to-do open as a card (lib/card.ts); clearing it closes and saves the card.
   editing: string | null;
   // The project or area whose sidebar row is being renamed, and the list to go back to
@@ -99,6 +146,15 @@ export const ui = createStore<UiState>({
   list: "today",
   selection: null,
   overlay: null,
+  pauseOptions: {},
+  habitsOverview: {},
+  editHabitUuid: null,
+  meetingNotes: {},
+  meetingNotesKey: 0,
+  recordSetup: {},
+  recordSetupKey: 0,
+  proposalId: null,
+  proposalKey: 0,
   editing: null,
   renaming: null,
   flashDay: null,
@@ -275,6 +331,36 @@ export function toggleOverlay(overlay: Overlay) {
 }
 
 export const closeOverlay = () => ui.set({ overlay: null });
+
+export const openPauseHabits = (pauseOptions: PauseOptions = {}) =>
+  ui.set({ overlay: "pauseHabits", pauseOptions });
+
+export const openHabitsOverview = (habitsOverview: HabitsOverviewOptions = {}) =>
+  ui.set({ overlay: "habitsOverview", habitsOverview });
+
+export const openEditHabit = (editHabitUuid: string) =>
+  ui.set({ overlay: "editHabit", editHabitUuid });
+
+export const openMeetingNotes = (meetingNotes: MeetingNotesOptions = {}) =>
+  ui.set((state) => ({
+    overlay: "meetingNotes",
+    meetingNotes,
+    meetingNotesKey: state.meetingNotesKey + 1,
+  }));
+
+export const openRecordSetup = (recordSetup: RecordSetupOptions = {}) =>
+  ui.set((state) => ({
+    overlay: "recordSetup",
+    recordSetup,
+    recordSetupKey: state.recordSetupKey + 1,
+  }));
+
+export const openProposal = (proposalId: string) =>
+  ui.set((state) => ({
+    overlay: "proposal",
+    proposalId,
+    proposalKey: state.proposalKey + 1,
+  }));
 
 export const openSettings = (section?: SettingsSection) =>
   ui.set((state) => ({ overlay: "settings", settingsSection: section ?? state.settingsSection }));

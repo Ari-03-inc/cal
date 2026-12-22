@@ -1,4 +1,12 @@
-import { type AccountSettings, type DeviceSettings, useActions, useCal } from "@cal/app-core";
+import {
+  type AccountSettings,
+  canApply,
+  type DeviceSettings,
+  useActions,
+  useAskAi,
+  useCal,
+  useTable,
+} from "@cal/app-core";
 import type { DeviceCalendar } from "@cal/calendar-source";
 import type { Project } from "@cal/domain";
 import { parseQuickEntry, type Token, type TokenKind } from "@cal/nlp";
@@ -18,7 +26,8 @@ import {
   Repeat,
   Zap,
 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { aiErrorMessage, useAiState } from "../lib/ai";
 import { useApp } from "../lib/app";
 import { now } from "../lib/clock";
 import { type Literal, shiftLiterals } from "../lib/entryText";
@@ -31,6 +40,7 @@ import {
 } from "../lib/events";
 import { showToast } from "../lib/toast";
 import { closeOverlay, select } from "../lib/ui";
+import { AskAiControls, AskAiResult, AskAiReviewBar, type ModelOverride } from "./AskAi";
 import { TokenText } from "./TokenText";
 import { Keycaps, Overlay, Segmented } from "./ui";
 
@@ -41,6 +51,9 @@ import { Keycaps, Overlay, Segmented } from "./ui";
  * handled on the whole panel so they work wherever focus is in it) decides; before it's
  * touched, a leading "event " / "task " or the shape of the text does. A click on a
  * highlight or Backspace right after a token keeps that text in the title instead.
+ *
+ * With AI on, ⌥Enter or Ask AI sends the line to a model instead and shows what it would
+ * change, to apply or go back. Enter never does: it always reads the text on this Mac.
  *
  * It runs in two places: as an overlay in the main window, and alone in the capture
  * panel that the global hotkey shows over other apps (CapturePanel). Each passes what
@@ -92,6 +105,10 @@ interface QuickEntryProps {
   // Runs `save`, closing before or after it as the host prefers. `save` rejects with a
   // message for the user when the entry couldn't be written.
   onSubmit: (save: () => Promise<Saved>) => void;
+  // The capture panel's: lists open inside it, since its window is only as big as it is.
+  contained?: boolean;
+  // Where AI connections are managed; Settings > AI in this window by default.
+  onManageAi?: () => void;
 }
 
 export interface FrameProps {
@@ -124,10 +141,18 @@ export function QuickEntry() {
   );
 }
 
-export function QuickEntryForm({ env, frame, onClose, onSubmit }: QuickEntryProps) {
+export function QuickEntryForm({
+  env,
+  frame,
+  onClose,
+  onSubmit,
+  contained = false,
+  onManageAi,
+}: QuickEntryProps) {
   const { projects, calendars, account, device, zone, refreshEvents } = env;
   const actions = useActions();
-  const { history } = useCal();
+  const { history, source } = useCal();
+  const areas = useTable("areas").rows;
   const [text, setText] = useState("");
   const [literals, setLiterals] = useState<Literal[]>([]);
   // The switch, once the user has flipped it (⌘1/⌘2 or a click). Until then the parser
@@ -150,7 +175,50 @@ export function QuickEntryForm({ env, frame, onClose, onSubmit }: QuickEntryProp
   const kind: EntryKind = entry.kind;
   const chips = entry.tokens.filter((token) => token.applied && token.kind !== "mode");
 
+  const { state: ai } = useAiState();
+  const aiOn = ai?.enabled === true;
+  const [override, setOverride] = useState<ModelOverride>({});
+  const asking = useAskAi(
+    {
+      source,
+      calendar: window.cal.calendar,
+      actions,
+      account,
+      device,
+      zone,
+      now,
+      newId: () => crypto.randomUUID(),
+      ai: window.cal.ai,
+    },
+    aiErrorMessage,
+  );
+  const { phase } = asking;
+  // Whether this entry is still open; applying may outlast it, and must not close the next.
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  // The text field keeps the focus throughout, so Enter and Escape always work.
+  const askAi = () => {
+    input.current?.focus();
+    if (!ai || !aiOn || !text.trim() || phase.kind === "working") return;
+    void asking.ask({ text: text.trim(), ...override }, ai.preferences.privacy);
+  };
+  const back = () => {
+    asking.cancel();
+    input.current?.focus();
+  };
+  const apply = async () => {
+    input.current?.focus();
+    if ((await asking.apply()) && open.current) onClose();
+  };
+
   const change = (next: string) => {
+    // An answer to other words is no answer to these.
+    if (phase.kind !== "idle") asking.cancel();
     setLiterals((current) => shiftLiterals(current, text, next));
     setText(next);
   };
@@ -179,6 +247,15 @@ export function QuickEntryForm({ env, frame, onClose, onSubmit }: QuickEntryProp
   const submit = () => {
     if (entry.title) onSubmit(save);
   };
+  // Enter does what the footer says: adds the entry, or applies the changes under review.
+  const enter = ({ altKey, repeat }: KeyboardEvent) => {
+    if (altKey && aiOn) {
+      if (!repeat) askAi();
+    } else if (phase.kind === "proposal") {
+      // Held down since the question, it isn't an answer to what just appeared.
+      if (!repeat) void apply();
+    } else if (phase.kind !== "working") submit();
+  };
 
   const placeholder =
     kind === "event"
@@ -189,11 +266,14 @@ export function QuickEntryForm({ env, frame, onClose, onSubmit }: QuickEntryProp
     const pick = entryKindKey(event);
     // Focus on the panel itself, after a click on its blank parts.
     const loose = event.target === event.currentTarget;
-    if (event.key === "Escape") onClose();
+    if (event.key === "Escape") {
+      if (phase.kind === "idle") onClose();
+      else back();
+    } else if (event.key === "Enter" && event.altKey && aiOn) enter(event);
     else if (pick === "task" || (pick === "event" && writable.length)) {
       setChosen(pick);
       input.current?.focus();
-    } else if (loose && event.key === "Enter") submit();
+    } else if (loose && event.key === "Enter") enter(event);
     else if (loose && !event.metaKey && !event.ctrlKey) {
       // Typing goes to the text, never to the window's single-key shortcuts: the
       // field takes focus before the key's character is entered.
@@ -220,7 +300,7 @@ export function QuickEntryForm({ env, frame, onClose, onSubmit }: QuickEntryProp
               onChange={change}
               onUnparse={unparse}
               onKeyDown={(event) => {
-                if (event.key === "Enter") submit();
+                if (event.key === "Enter") enter(event);
                 else return;
                 event.preventDefault();
                 event.stopPropagation();
@@ -246,7 +326,20 @@ export function QuickEntryForm({ env, frame, onClose, onSubmit }: QuickEntryProp
             />
           )}
         </div>
-        <div className="flex min-h-10 flex-wrap items-center gap-1.5 px-4 py-2">
+        {phase.kind !== "idle" && (
+          <AskAiResult
+            phase={phase}
+            names={[...projects, ...areas]}
+            onCancel={back}
+            onRetry={() => {
+              input.current?.focus();
+              if (ai) void asking.retry(ai.preferences.privacy, override);
+            }}
+          />
+        )}
+        <div
+          className={`flex min-h-10 flex-wrap items-center gap-1.5 px-4 py-2 ${phase.kind === "idle" ? "" : "hidden"}`}
+        >
           {chips.length === 0 &&
             (kind === "event" ? (
               <span className="text-small text-ink-3">
@@ -286,15 +379,50 @@ export function QuickEntryForm({ env, frame, onClose, onSubmit }: QuickEntryProp
             );
           })}
         </div>
-        <footer className="flex h-8 items-center gap-4 border-t border-grid px-4 text-caption text-ink-3">
-          <span className="flex items-center gap-1">
-            <Keycaps binding="enter" /> {kind === "event" ? "Add event" : "Add to-do"}
-          </span>
-          <span className="flex items-center gap-1">
-            <Keycaps binding="escape" /> Cancel
-          </span>
-          {entry.title && <span className="ml-auto truncate text-ink-2">“{entry.title}”</span>}
-        </footer>
+        {phase.kind === "proposal" ? (
+          <footer className="flex h-10 items-center gap-2 border-t border-grid px-4 text-caption text-ink-3">
+            <AskAiReviewBar
+              canApply={canApply(phase)}
+              question={phase.clarification !== undefined}
+              onApply={() => void apply()}
+              onBack={back}
+            />
+          </footer>
+        ) : (
+          <footer
+            className={`flex gap-4 border-t border-grid px-4 text-caption text-ink-3 ${
+              // An open list makes the row as tall as itself.
+              aiOn ? "min-h-10 items-start py-2" : "h-8 items-center"
+            }`}
+          >
+            <span className={`flex shrink-0 items-center gap-1 ${aiOn ? "h-6" : ""}`}>
+              <Keycaps binding="enter" /> {kind === "event" ? "Add event" : "Add to-do"}
+            </span>
+            {!aiOn && (
+              <span className="flex items-center gap-1">
+                <Keycaps binding="escape" /> Cancel
+              </span>
+            )}
+            {/* The AI controls take its room. */}
+            {entry.title && !aiOn && (
+              <span className="ml-auto truncate text-ink-2">“{entry.title}”</span>
+            )}
+            {ai && aiOn && (
+              <div className="ml-auto flex min-w-0 items-start gap-1.5">
+                <AskAiControls
+                  state={ai}
+                  override={override}
+                  onOverride={setOverride}
+                  disabled={!text.trim() || phase.kind === "working"}
+                  onAsk={askAi}
+                  input={input}
+                  contained={contained}
+                  onManage={onManageAi}
+                />
+              </div>
+            )}
+          </footer>
+        )}
       </>
     ),
   });

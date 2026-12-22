@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useCalendars } from "../lib/calendars";
 import { editText } from "../lib/keyboard";
 import { setTimeFormat } from "../lib/time";
+import { useToast } from "../lib/toast";
 import { deviceZone } from "../lib/zones";
 import { QuickEntryForm } from "./QuickEntry";
 
@@ -29,6 +30,9 @@ export function CapturePanel() {
   // Bumped when the panel hides, to start the next entry from a fresh form.
   const [round, setRound] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // The panel has no room for toasts, so what one would say goes where errors do.
+  const toast = useToast();
+  const message = error ?? toast?.message;
   // The round on screen, and whether it has a save under way, updated synchronously so
   // a second Enter or a late answer sees the change before React re-renders.
   const current = useRef({ round: 0, saving: false });
@@ -85,14 +89,16 @@ export function CapturePanel() {
           className="w-[640px] bg-raised text-ink outline-none"
         >
           {children}
-          {error && (
+          {message && (
             <p role="alert" className="border-t border-grid px-4 py-2 text-small text-danger">
-              {error}
+              {message}
             </p>
           )}
         </div>
       )}
       onClose={() => void window.cal.capture.hide()}
+      contained
+      onManageAi={() => void window.cal.ai.openSettings()}
       onSubmit={(save) => {
         if (current.current.saving) return;
         const mine = current.current;

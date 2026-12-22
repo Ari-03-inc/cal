@@ -1,0 +1,23 @@
+{
+  "name": "@cal/mcp-server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "TZ=UTC bun test",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@cal/domain": "workspace:*",
+    "@cal/intents": "workspace:*",
+    "@cal/scheduler": "workspace:*",
+    "@cal/theme": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "happy-dom": "21.0.4"
+  }
+}

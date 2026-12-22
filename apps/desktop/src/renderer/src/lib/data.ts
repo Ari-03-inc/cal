@@ -1,6 +1,5 @@
-import { useTable } from "@cal/app-core";
-import { latestEntries, type Project } from "@cal/domain";
-import { useMemo } from "react";
+import { useHabitData, useTable } from "@cal/app-core";
+import type { Project } from "@cal/domain";
 
 /*
  * The app tables every view reads, in one hook so `loaded` means all of them. Rows are
@@ -11,17 +10,14 @@ export function useData() {
   const blocks = useTable("time_blocks");
   const projects = useTable("projects");
   const areas = useTable("areas");
-  const habits = useTable("habits");
-  const entries = useTable("habit_entries");
-  const latest = useMemo(() => latestEntries(entries.rows), [entries.rows]);
+  const habitData = useHabitData();
   return {
     tasks: tasks.rows,
     blocks: blocks.rows,
     projects: projects.rows,
     areas: areas.rows,
-    habits: habits.rows,
-    entries: latest,
-    loaded: [tasks, blocks, projects, areas, habits, entries].every((table) => table.loaded),
+    ...habitData,
+    loaded: [tasks, blocks, projects, areas, habitData].every((table) => table.loaded),
   };
 }
 

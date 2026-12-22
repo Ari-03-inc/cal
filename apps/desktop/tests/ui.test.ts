@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { dayRange } from "@cal/domain";
 import {
+  closeOverlay,
   followToday,
   goToday,
   jumpTo,
   moveView,
   moveWeek,
+  openEditHabit,
+  openHabitsOverview,
+  openPauseHabits,
   setWeekStart,
   showDays,
   showMonth,
@@ -178,4 +182,42 @@ describe("followToday", () => {
     followToday(TODAY, NEXT, [TODAY]);
     expect(ui.get().anchor).toBe(TODAY);
   });
+});
+
+test("Edit… opens the form on that habit, and New Habit stays a new one", () => {
+  openEditHabit("read");
+  expect(ui.get()).toMatchObject({ overlay: "editHabit", editHabitUuid: "read" });
+  openEditHabit("gym");
+  expect(ui.get().editHabitUuid).toBe("gym");
+  closeOverlay();
+  expect(ui.get().overlay).toBeNull();
+  ui.set({ overlay: "newHabit" });
+  expect(ui.get().overlay).toBe("newHabit");
+  closeOverlay();
+});
+
+test("Pause Habits opens fresh after a scoped pause or an edit", () => {
+  openPauseHabits({ habitUuids: ["read"], start: "2026-10-29" });
+  expect(ui.get().overlay).toBe("pauseHabits");
+  expect(ui.get().pauseOptions).toEqual({ habitUuids: ["read"], start: "2026-10-29" });
+  openPauseHabits({ pauseUuid: "holiday" });
+  expect(ui.get().pauseOptions).toEqual({ pauseUuid: "holiday" });
+  closeOverlay();
+  openPauseHabits();
+  expect(ui.get().pauseOptions).toEqual({});
+  closeOverlay();
+});
+
+test("Habits Overview opens on a habit, and on the first one after that", () => {
+  openHabitsOverview({ habitUuid: "read" });
+  expect(ui.get()).toMatchObject({
+    overlay: "habitsOverview",
+    habitsOverview: { habitUuid: "read" },
+  });
+  closeOverlay();
+  expect(ui.get().overlay).toBeNull();
+  openHabitsOverview();
+  expect(ui.get()).toMatchObject({ overlay: "habitsOverview", habitsOverview: {} });
+  expect(ui.get().habitsOverview.habitUuid).toBeUndefined();
+  closeOverlay();
 });

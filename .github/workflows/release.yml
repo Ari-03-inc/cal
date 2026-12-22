@@ -93,15 +93,51 @@ jobs:
           APPLE_API_KEY: ${{ runner.temp }}/asc.p8
           APPLE_API_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
-        # Only the calkit helper is built here: scripts/prepare.ts also patches the dev
+        # Only the Swift helpers are built here: scripts/prepare.ts also patches the dev
         # Electron.app, which packaging doesn't use (electron-builder fetches its own).
         # Never publishes: electron-builder uploads the DMG and the zip in parallel,
         # and each upload created its own release under the same tag, leaving the
         # updater a "latest" release without latest-mac.yml. The next steps publish.
         run: |
           swift build -c release --package-path native/calkit
+          swift build -c release --package-path native/calaudio
           env -u ELECTRON_RUN_AS_NODE bunx electron-vite build
+          CAL_VERSION="$VERSION" bun run build:mcpb
           bunx electron-builder --mac --publish never -c.extraMetadata.version="$VERSION"
+      # The app as built and as it comes out of the zip and the DMG: signed, notarized, and
+      # with the microphone open to Cal and calaudio only.
+      - name: Verify signatures and entitlements
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          microphone=com.apple.security.device.audio-input
+          entitlements() {
+            codesign -d --entitlements - --xml "$1" 2> /dev/null | plutil -convert json -o - -
+          }
+          expect() { # <file> <jq condition on its entitlements>
+            if ! entitlements "$1" | jq -e --arg mic "$microphone" "$2" > /dev/null; then
+              echo "::error::Wrong entitlements on $1 (expected $2)"
+              codesign -d --entitlements - "$1" || true
+              exit 1
+            fi
+          }
+          verify() { # <Cal.app>
+            codesign --verify --deep --strict --verbose=2 "$1"
+            expect "$1" '.[$mic] == true'
+            expect "$1/Contents/Resources/calaudio" '. == {($mic): true}'
+            expect "$1/Contents/Resources/calkit" 'has($mic) | not'
+            for helper in "$1"/Contents/Frameworks/*.app; do
+              expect "$helper" 'has($mic) | not'
+            done
+            xcrun stapler validate "$1"
+            spctl --assess --type execute --verbose=2 "$1"
+          }
+          verify mac-arm64/Cal.app
+          ditto -x -k Cal-*.zip "$RUNNER_TEMP/zip"
+          verify "$RUNNER_TEMP/zip/Cal.app"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" Cal-*.dmg
+          verify "$RUNNER_TEMP/dmg/Cal.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
       # The tag names the commit that was built, even if main has moved on since.
       - name: Tag the release
         if: env.PUBLISH == 'true'

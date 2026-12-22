@@ -1,5 +1,9 @@
 {
   "extends": "../../../tsconfig.base.json",
-  "compilerOptions": { "jsx": "react-jsx", "types": ["bun"], "lib": ["ESNext", "DOM"] },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["bun", "vite/client"],
+    "lib": ["ESNext", "DOM"]
+  },
   "include": [".", "../src/renderer/src/env.d.ts"]
 }

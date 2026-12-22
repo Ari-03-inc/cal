@@ -4,7 +4,7 @@ import type { DayKey } from "@cal/domain";
 import type { ChipColors, Mode } from "@cal/theme";
 import { createContext, type ReactNode, useContext, useEffect } from "react";
 import { useCalendars, useChipPalette } from "./calendars";
-import { useToday } from "./clock";
+import { useHabitToday, useToday } from "./clock";
 import { useData } from "./data";
 import { useColors, useMode } from "./theme";
 import { setWeekStart } from "./view";
@@ -19,6 +19,8 @@ export interface AppState {
   palette: ReadonlyMap<string, ChipColors>;
   mode: Mode;
   today: DayKey;
+  // Today for habits, which stays on the day before until 4am.
+  habitToday: DayKey;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -29,11 +31,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const mode = useMode();
   const palette = useChipPalette(calendars, mode, useColors().canvas);
   const today = useToday();
+  const habitToday = useHabitToday();
   const { weekStart } = useSettings().account;
   // A new day re-runs this too, which leaves the page where it is.
   useEffect(() => setWeekStart(weekStart, today), [weekStart, today]);
   return (
-    <AppContext.Provider value={{ data, calendars, palette, mode, today }}>
+    <AppContext.Provider value={{ data, calendars, palette, mode, today, habitToday }}>
       {children}
     </AppContext.Provider>
   );

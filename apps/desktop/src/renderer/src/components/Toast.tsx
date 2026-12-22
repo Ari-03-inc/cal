@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { dismissToast, useToast } from "../lib/toast";
 
-// A dark pill at the bottom of the window with one optional action ("Undo"); slides in
+// A dark pill at the bottom of the window (App places it) with one optional action ("Undo"); slides in
 // over 220ms and clears itself (research/07 §7.8).
 export function Toast() {
   const toast = useToast();
@@ -10,7 +10,7 @@ export function Toast() {
     <div
       role="status"
       data-toast
-      className="toast-in fixed bottom-6 left-1/2 z-50 flex h-9 -translate-x-1/2 items-center gap-3 rounded-lg bg-ink pr-1 pl-3 text-small text-canvas shadow-float"
+      className="rise-in flex h-9 items-center gap-3 rounded-lg bg-ink pr-1 pl-3 text-small text-canvas shadow-float"
     >
       <span className="max-w-96 truncate">{toast.message}</span>
       {toast.action && (

@@ -1,4 +1,5 @@
 import type { AccountSettings, DeviceSettings } from "@cal/app-core";
+import type { MeetingsBridge } from "../src/shared/meetings";
 
 // The fixture-mode hook the renderer exposes (see renderer/src/main.tsx).
 declare global {
@@ -9,6 +10,7 @@ declare global {
   // What the menu bar item shows in fixture mode, which draws none (main/desk.ts).
   var calDesk: { record: { title: string; items: string[]; notices: string[] } } | undefined;
   interface Window {
+    cal: { meetings: MeetingsBridge };
     calTest?: {
       device(): DeviceSettings;
       seed(settings: {

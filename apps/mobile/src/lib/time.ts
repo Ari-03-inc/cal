@@ -72,6 +72,9 @@ export const weekdayLetter = (day: DayKey) => weekdayNarrow.format(fromDayKey(da
 // "Wednesday, October 28", for VoiceOver.
 export const formatFullDate = (day: DayKey) => fullDate.format(fromDayKey(day));
 
+// "Oct", over the heatmap's columns.
+export const formatMonthShort = (day: DayKey) => monthShort.format(fromDayKey(day));
+
 export const formatMonthYear = (day: DayKey) => monthYear.format(fromDayKey(day));
 
 // The toolbar title for a span: "October 2026" or "Oct – Nov 2026".
@@ -97,6 +100,9 @@ export function formatShortSpan(first: DayKey, last: DayKey, today: DayKey) {
 }
 
 export const formatMonthDay = (day: DayKey) => monthDay.format(fromDayKey(day));
+
+// "Fri, Nov 13".
+export const formatWeekdayMonthDay = (day: DayKey) => weekdayMonthDay.format(fromDayKey(day));
 
 // Relative wording for deadlines and When: "Today", "Tomorrow", "Fri", "Nov 13".
 export function formatRelativeDay(day: DayKey, today: DayKey) {

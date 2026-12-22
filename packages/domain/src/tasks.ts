@@ -6,6 +6,7 @@ export type Project = SyncedRow<"projects">;
 export type Task = SyncedRow<"tasks">;
 export type TimeBlock = SyncedRow<"time_blocks">;
 export type Habit = SyncedRow<"habits">;
+export type HabitPause = SyncedRow<"habit_pauses">;
 export type HabitEntry = SyncedRow<"habit_entries">;
 
 // Things-style smart lists. Each is a filter over a task's dates and completion.

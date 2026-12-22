@@ -1,4 +1,6 @@
-import { Check } from "lucide-react-native";
+import type { DayStatus } from "@cal/domain";
+import { ringDash, ringDot } from "@cal/theme";
+import { Check, Pause } from "lucide-react-native";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -42,8 +44,8 @@ interface RingProps {
   // 0–1 of the ring drawn; 1 shows a filled disc with a check.
   fraction: number;
   color: string;
-  // Covered days get a dashed ring, future and missed days a quiet one.
-  status?: "open" | "done" | "covered" | "off" | "missed" | "future";
+  // Paused days get a dashed ring, covered days a dotted one, future and missed days a quiet one.
+  status?: DayStatus | "future";
   size?: number;
   // Splits the ring into one arc per time, for a times-a-day habit (see habitDay).
   segments?: number;
@@ -65,10 +67,12 @@ export function Ring({ fraction, color, status = "open", size = 14, segments = 1
       </View>
     );
   }
-  const quiet = status === "covered" || status === "future" || status === "missed";
+  const quiet = status !== "open";
   // Part-way, the rest of the ring steps back so the progress reads.
   const unlit = quiet || fraction > 0 ? colors["edge-strong"] : color;
-  if (segments > 1) {
+  const paused = status === "paused" ? ringDash(c, size >= 32) : undefined;
+  const covered = status === "covered" ? ringDot(c) : undefined;
+  if (segments > 1 && !paused && !covered) {
     const gap = stroke + 0.5;
     const arc = c / segments - gap;
     const done = Math.round(fraction * segments);
@@ -92,16 +96,19 @@ export function Ring({ fraction, color, status = "open", size = 14, segments = 1
       </Svg>
     );
   }
-  return (
+  const ring = (
     <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
       <Circle
         cx={size / 2}
         cy={size / 2}
         r={r}
         fill="none"
-        stroke={unlit}
+        stroke={paused ? colors["ink-3"] : unlit}
         strokeWidth={stroke}
-        strokeDasharray={status === "covered" ? "2 2" : undefined}
+        strokeDasharray={paused?.dashArray ?? covered?.dashArray}
+        strokeDashoffset={paused?.dashOffset}
+        strokeLinecap={covered ? "round" : "butt"}
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}
       />
       {fraction > 0 && (
         <Circle
@@ -117,6 +124,70 @@ export function Ring({ fraction, color, status = "open", size = 14, segments = 1
         />
       )}
     </Svg>
+  );
+  if (!paused || fraction > 0 || size < 32) return ring;
+  return (
+    <View className="items-center justify-center" style={{ width: size, height: size }}>
+      {ring}
+      <View className="absolute">
+        <Pause size={14} color={colors["ink-3"]} strokeWidth={1.5} absoluteStrokeWidth />
+      </View>
+    </View>
+  );
+}
+
+// One choice in a wrapping row of pills, 36pt tall with a 44pt hit area.
+export function Pill({
+  label,
+  on,
+  onPress,
+  accessibilityLabel,
+  grow,
+}: {
+  label: string;
+  on: boolean;
+  onPress: () => void;
+  accessibilityLabel?: string;
+  // Shares the row's width equally instead of hugging its label.
+  grow?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={4}
+      onPress={onPress}
+      className={`h-9 items-center justify-center rounded-full ${grow ? "flex-1" : "px-3.5"} ${
+        on ? "bg-accent-soft" : "bg-hover active:bg-active"
+      }`}
+    >
+      <Text className={`text-body font-medium ${on ? "text-accent" : "text-ink"}`}>{label}</Text>
+    </Pressable>
+  );
+}
+
+// Pick one of a few, as pills.
+export function Pills<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: readonly { value: T; label: string }[];
+  value: T | undefined;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <View className="flex-row flex-wrap gap-2">
+      {options.map((option) => (
+        <Pill
+          key={option.value}
+          label={option.label}
+          on={option.value === value}
+          onPress={() => onChange(option.value)}
+        />
+      ))}
+    </View>
   );
 }
 

@@ -584,6 +584,35 @@ describe("eventWriter", () => {
   const standupOn = async (titled: ReturnType<typeof setup>["titled"], day: string) =>
     (await titled("Standup")).find((each) => each.start.startsWith(day));
 
+  test("a moved occurrence keeps the ids that match it on another device", async () => {
+    const { calendar, titled } = setup();
+    const before = await standupOn(titled, "2026-10-28");
+    const tuesday = await standupOn(titled, "2026-10-27");
+    if (!before) throw new Error("no standup");
+    expect(before.externalId).toBe("standup@fixture");
+    expect(before.occurrenceDate).toBe(before.start);
+    expect(tuesday?.externalId).toBe(before.externalId);
+    expect(tuesday?.occurrenceDate).not.toBe(before.occurrenceDate);
+    const moved = await calendar.updateEvent(
+      before.id,
+      { start: "2026-10-28T15:00:00-07:00", end: "2026-10-28T15:15:00-07:00" },
+      "this",
+    );
+    expect(moved.start).not.toBe(before.start);
+    expect(moved).toMatchObject({
+      externalId: before.externalId,
+      occurrenceDate: before.occurrenceDate,
+    });
+  });
+
+  test("a one-off event has no occurrence date", async () => {
+    const { titled } = setup();
+    const [planning] = await titled("Planning");
+    if (!planning) throw new Error("no planning");
+    expect(planning.externalId).toEndWith("@fixture");
+    expect(planning).not.toHaveProperty("occurrenceDate");
+  });
+
   test("undoing a repeating event's creation removes the whole series", async () => {
     const { history, writer, titled } = setup();
     await writer.create({

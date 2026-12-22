@@ -3,6 +3,7 @@ import { electronClient } from "@better-auth/electron/client";
 import type { AuthAdapter } from "@cal/sync";
 import { convexClient } from "@convex-dev/better-auth/client/plugins";
 import { createAuthClient } from "better-auth/client";
+import { SCHEME } from "./scheme";
 
 /*
  * Google sign-in on the Mac (research/11 §3). The Better Auth client lives only in the
@@ -11,8 +12,6 @@ import { createAuthClient } from "better-auth/client";
  * (or shows a code to paste in development builds, where the link can't open Cal), and
  * `complete()` exchanges that one-time token for a session cookie kept on disk.
  */
-
-export const SCHEME = "dev.aritra.cal";
 
 // The auth client's key-value storage, as a JSON file. The plugin encrypts the values it
 // writes with safeStorage itself; the file just keeps them across launches.

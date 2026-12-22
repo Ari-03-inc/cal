@@ -75,9 +75,15 @@ function Routes() {
       }}
     >
       <Stack.Screen name="(tabs)" />
-      {/* A page sheet, not a form sheet: form sheets misplace ScrollViews on Fabric. */}
+      {/* Page sheets, not form sheets: form sheets misplace ScrollViews on Fabric. */}
       <Stack.Screen name="task/[id]" options={{ presentation: "modal", headerShown: false }} />
       <Stack.Screen name="settings" options={{ presentation: "modal", headerShown: false }} />
+      <Stack.Screen name="ai-settings" options={{ presentation: "modal", headerShown: false }} />
+      <Stack.Screen name="meeting-notes" options={{ presentation: "modal", headerShown: false }} />
+      <Stack.Screen name="meeting-note" options={{ presentation: "modal", headerShown: false }} />
+      <Stack.Screen name="pause" options={{ presentation: "modal", headerShown: false }} />
+      <Stack.Screen name="habit" options={{ presentation: "modal", headerShown: false }} />
+      <Stack.Screen name="habit-detail" options={{ presentation: "modal", headerShown: false }} />
       <Stack.Screen name="block/[id]" options={sheet} />
       <Stack.Screen name="event/[id]" options={sheet} />
       <Stack.Screen name="new-block" options={sheet} />

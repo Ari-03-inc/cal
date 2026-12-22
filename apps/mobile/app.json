@@ -11,6 +11,11 @@
     "ios": {
       "bundleIdentifier": "dev.aritra.cal",
       "supportsTablet": true,
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png",
+        "tinted": "./assets/icon-tinted.png"
+      },
       "infoPlist": {
         "NSCalendarsFullAccessUsageDescription": "Cal shows and edits the events in your calendars."
       },

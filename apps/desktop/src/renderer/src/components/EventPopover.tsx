@@ -1,5 +1,5 @@
 import { useActions, useCal } from "@cal/app-core";
-import type { Attendee } from "@cal/calendar-source";
+import type { Attendee, ExternalEvent } from "@cal/calendar-source";
 import { addDays, fromDayKey, meetingOf, toDayKey } from "@cal/domain";
 import { parseQuickEntry, type QuickEntry, type Token } from "@cal/nlp";
 import {
@@ -13,6 +13,7 @@ import {
   Link2,
   Lock,
   MapPin,
+  NotebookText,
   Trash2,
   Users,
   Video,
@@ -54,9 +55,10 @@ import {
 } from "../lib/events";
 import { inTextField } from "../lib/keyboard";
 import { mapsLabel, mapsUrl } from "../lib/maps";
-import { openMeeting } from "../lib/meetings";
+import { openEventNotes, useMeetingOf } from "../lib/meetingNotes";
+import { eventRef, isRecordingEvent, openMeeting, useMeetingsState } from "../lib/meetings";
 import { describeRule, repeatPresets } from "../lib/recurrence";
-import { shortcutText, useShortcut } from "../lib/shortcuts";
+import { useShortcut, withShortcut } from "../lib/shortcuts";
 import {
   formatDuration,
   formatMinutes,
@@ -65,7 +67,7 @@ import {
   usesHour12,
 } from "../lib/time";
 import { showToast } from "../lib/toast";
-import { openZonePicker, select, ui } from "../lib/ui";
+import { openMeetingNotes, openRecordSetup, openZonePicker, select, ui } from "../lib/ui";
 import { zoneAbbreviation, zonedDayKey, zonedInstant, zonedMinutes } from "../lib/zones";
 import { TokenText } from "./TokenText";
 import { IconButton, Keycaps, Segmented, Select, Switch } from "./ui";
@@ -110,6 +112,30 @@ export function EventPopover() {
   const editor = useEditor();
   if (!editor) return null;
   return <Popover key={editor.anchor} editor={editor} />;
+}
+
+// "Meeting Notes", for an event that was recorded or could be. Before that they are for the
+// user's own notes, kept apart from the event's in the calendar.
+function EventNotes({ event }: { event: ExternalEvent }) {
+  const meeting = useMeetingOf(event);
+  if (!meeting && event.allDay) return null;
+  return (
+    <div className="flex shrink-0 border-t border-grid p-2">
+      <button
+        type="button"
+        onClick={() =>
+          meeting && meeting.status !== "planned"
+            ? openMeetingNotes({ meetingId: meeting.id })
+            : void openEventNotes(event)
+        }
+        className="flex h-8 flex-1 items-center justify-center gap-2 rounded-md px-2 text-small font-medium text-ink shadow-[inset_0_0_0_1px_var(--cal-edge)] hover:bg-hover"
+        data-meeting-notes
+      >
+        <NotebookText size={14} strokeWidth={1.5} absoluteStrokeWidth />
+        Meeting Notes
+      </button>
+    </div>
+  );
 }
 
 // Where the panel sits: beside the anchor chip, inside the window.
@@ -174,6 +200,8 @@ function Popover({ editor }: { editor: EditorState }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [customRule, setCustomRule] = useState(false);
   const joinKey = useShortcut("event.join");
+  const recordKey = useShortcut("meeting.join");
+  const meetings = useMeetingsState();
   const meeting = !creating && form.kind === "event" ? meetingOf(form) : undefined;
   const writable = calendars.filter((calendar) => calendar.writable);
   const calendar = calendars.find((each) => each.id === form.calendarId);
@@ -733,19 +761,46 @@ function Popover({ editor }: { editor: EditorState }) {
         )}
       </fieldset>
 
+      {event && <EventNotes key={event.id} event={event} />}
+
       {meeting && (
         // Outside the fieldset, so a read-only event's call can be joined too.
-        <div className="shrink-0 border-t border-grid p-2">
+        <div className="flex shrink-0 gap-1.5 border-t border-grid p-2">
           <button
             type="button"
+            title={withShortcut(`Join ${meeting.service}`, joinKey)}
             onClick={() => openMeeting(meeting.url)}
-            className="flex h-8 w-full items-center justify-center gap-2 rounded-md bg-accent-solid text-body font-medium text-white transition-opacity duration-100 hover:opacity-90"
+            className="flex h-8 min-w-0 flex-1 items-center justify-center gap-2 rounded-md px-2 bg-accent-solid text-body font-medium text-white transition-opacity duration-100 hover:opacity-90"
             data-join
           >
-            <Video size={14} strokeWidth={1.5} absoluteStrokeWidth />
-            Join {meeting.service}
-            {joinKey && <span className="text-caption text-white/80">{shortcutText(joinKey)}</span>}
+            <Video size={14} strokeWidth={1.5} absoluteStrokeWidth className="shrink-0" />
+            <span className="truncate">Join {meeting.service}</span>
           </button>
+          {event && isRecordingEvent(meetings, eventRef(event)) ? (
+            <span
+              className="flex h-8 shrink-0 items-center gap-1.5 px-2 text-small text-ink-2"
+              data-recording
+            >
+              <span className="h-2 w-2 rounded-full bg-danger" />
+              Recording…
+            </span>
+          ) : (
+            <button
+              type="button"
+              title={withShortcut("Join and record this call", recordKey)}
+              onClick={() =>
+                openRecordSetup({
+                  title: form.title,
+                  call: meeting,
+                  event: event && eventRef(event),
+                })
+              }
+              className="h-8 shrink-0 rounded-md px-2 text-small font-medium text-ink shadow-[inset_0_0_0_1px_var(--cal-edge)] hover:bg-hover"
+              data-join-transcribe
+            >
+              Join & Transcribe
+            </button>
+          )}
         </div>
       )}
 

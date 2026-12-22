@@ -6,10 +6,14 @@ import {
   colors,
   contrast,
   fromHex,
+  habitColors,
+  heatColors,
   mix,
   oklch,
   type Palette,
   paletteOf,
+  ringDash,
+  ringDot,
   THEMES,
   themeIds,
   themesFor,
@@ -61,6 +65,29 @@ describe("chips", () => {
     expect(fromHex(blue.bar).h).toBeCloseTo(fromHex("#3b82f6").h, 0);
     const gray = chipColorsFromHex("#888888", "light");
     expect(fromHex(gray.fill).c).toBeLessThan(0.005);
+  });
+});
+
+describe("heatColors", () => {
+  test("steps from done back toward the canvas in both modes, for every hue", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const canvas = fromHex(toHex(colors.canvas[mode]));
+      for (let hue = 0; hue < 360; hue += 15) {
+        const { done, partHigh, partLow, covered } = heatColors(hue, mode);
+        const steps = [done, partHigh, partLow, covered];
+        for (const hex of steps) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
+        const ratios = steps.map((hex) => contrast(fromHex(hex), canvas));
+        expect(ratios).toEqual([...ratios].sort((a, b) => b - a));
+        expect(new Set(steps).size).toBe(4);
+        expect(ratios[0]).toBeGreaterThan(2.4);
+      }
+    }
+  });
+
+  test("a done day is the habit's ring color", () => {
+    for (const mode of ["light", "dark"] as const) {
+      expect(heatColors(255, mode).done).toBe(habitColors(255, mode).ring);
+    }
   });
 });
 
@@ -204,5 +231,28 @@ describe("themes", () => {
     const past = chipColors(255, "dark", false, canvas);
     expect(past.pastFill).not.toBe(chipColors(255, "dark").pastFill);
     expect(past.fill).toBe(chipColors(255, "dark").fill);
+  });
+});
+
+describe("habit ring geometry", () => {
+  test("whole periods wrap the circle with the first dash centered", () => {
+    for (const [length, large, count] of [
+      [30, false, 6],
+      [46, false, 9],
+      [80, true, 10],
+      [10, false, 4],
+    ] as const) {
+      const ring = ringDash(length, large);
+      expect(ring.count).toBe(count);
+      expect((ring.dash + ring.gap) * count).toBeCloseTo(length);
+      expect(ring.dash / ring.gap).toBeCloseTo(1.5);
+      expect(ring.dashOffset).toBe(ring.dash / 2);
+    }
+    expect(ringDash(30).dashArray).toBe("3.00 2.00");
+  });
+
+  test("covered rings space at least six dots evenly", () => {
+    expect(ringDot(33)).toEqual({ count: 10, dashArray: "0.01 3.29" });
+    expect(ringDot(12)).toEqual({ count: 6, dashArray: "0.01 1.99" });
   });
 });

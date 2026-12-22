@@ -22,6 +22,10 @@ export interface PullPage {
  * means the server refused it.
  */
 export interface Remote {
+  // Whether an upload would be sent now. One made while this is false would wait in memory,
+  // out of the outbox's reach, and go out even if its record is deleted meanwhile; so the
+  // engine makes none, until `connected()` tells it to look again.
+  online?(): boolean;
   upload(device: string, ops: UploadOp[]): Promise<ServerRecord[]>;
   // Subscribes to `sync:pull` after change number `after`; returns an unsubscribe.
   watch(
@@ -107,6 +111,11 @@ export class SyncEngine {
     this.kick();
   }
 
+  // The connection is back (or its state changed): uploads what waited for it.
+  connected() {
+    this.kick();
+  }
+
   // Resolves once the outbox is empty, or the engine stops or pauses.
   idle() {
     return new Promise<void>((resolve) => {
@@ -163,7 +172,7 @@ export class SyncEngine {
     this.drainRun = run;
     try {
       for (;;) {
-        if (run !== this.run || this.paused) return;
+        if (run !== this.run || this.paused || this.remote.online?.() === false) return;
         const batch = this.store.pending(this.batchSize);
         if (batch.length === 0) return;
         let records: ServerRecord[];

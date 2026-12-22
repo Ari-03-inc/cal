@@ -16,6 +16,15 @@ export interface SyncStatus {
   needsSignIn: boolean;
 }
 
+/** Why a signed-in call couldn't be made. */
+export class SessionError extends Error {
+  override readonly name = "SessionError";
+
+  constructor(readonly code: "signed_out" | "needs_sign_in" | "offline") {
+    super(`Not connected to an account: ${code}`);
+  }
+}
+
 /**
  * Where a platform keeps who is signed in (`{ userId, email }`, no secrets): a file on
  * the Mac, the Keychain on iOS. The auth session itself lives with the auth client.
@@ -78,7 +87,7 @@ export class Session {
   private generation = 0;
 
   constructor(
-    url: string,
+    private readonly url: string,
     private readonly store: LocalStore,
     private readonly storage: SessionStorage,
     private readonly auth: AuthAdapter,
@@ -89,7 +98,10 @@ export class Session {
     this.engine = new SyncEngine(store, convexRemote(this.client), {
       onError: (error) => console.warn("[sync]", error),
     });
-    this.client.subscribeToConnectionState(() => this.notify.sync(this.status()));
+    this.client.subscribeToConnectionState(() => {
+      this.engine.connected();
+      this.notify.sync(this.status());
+    });
     store.subscribe(() => this.notify.sync(this.status()));
   }
 
@@ -103,6 +115,14 @@ export class Session {
     return this.saved
       ? { status: "signedIn", userId: this.saved.userId, email: this.saved.email }
       : { status: "signedOut" };
+  }
+
+  /**
+   * Who is signed in, and a count that goes up whenever anyone signs in or out. The count
+   * tells A, then B, then A again apart from A all along.
+   */
+  account() {
+    return { user: this.saved?.userId, generation: this.generation };
   }
 
   status(): SyncStatus {
@@ -151,10 +171,83 @@ export class Session {
     return this.state();
   }
 
+  // A proposal made over Remote MCP, as JSON (see `RemoteProposal` in the backend's mcp.ts).
+  async remoteProposal(proposalId: string) {
+    return (await this.authorized()).query(api.mcp.getPendingProposal, { proposalId });
+  }
+
+  // Reserves it for this device before it is applied here; see `proposalClaim` in the store.
+  async claimRemoteProposal(proposalId: string, claimId: string) {
+    const client = await this.authorized();
+    return client.mutation(api.mcp.claimProposalFinalization, { proposalId, claimId });
+  }
+
+  // Gives the claim back when nothing was written.
+  async releaseRemoteProposal(proposalId: string, claimId: string) {
+    const client = await this.authorized();
+    return client.mutation(api.mcp.releaseProposalClaim, { proposalId, claimId });
+  }
+
+  // Records that this device applied it; false when the claim isn't the one that counts.
+  async finalizeRemoteProposal(proposalId: string, claimId: string) {
+    const client = await this.authorized();
+    return client.mutation(api.mcp.markProposalFinalized, { proposalId, claimId });
+  }
+
+  /*
+   * The next ones say whose account they are for, which the server checks: while another is
+   * signing in here, the token may already be that one's.
+   */
+
+  // Shares when the user is busy with assistants on Remote MCP, in place of what `deviceId`
+  // shared before.
+  async replaceBusySlots(deviceId: string, slots: { startAt: number; endAt: number }[]) {
+    const { client, accountId } = await this.authorizedAccount();
+    await client.mutation(api.mcp.replaceBusySlots, { deviceId, slots, accountId });
+  }
+
+  // Deletes all the busy times this account shares, from its other Macs too.
+  async clearBusySlots() {
+    const { client, accountId } = await this.authorizedAccount();
+    await client.mutation(api.mcp.clearBusySlots, { accountId });
+  }
+
+  // The assistants this account has let in over Remote MCP.
+  async listOAuthGrants() {
+    const { client, accountId } = await this.authorizedAccount();
+    return client.query(api.mcp.listOAuthGrants, { accountId });
+  }
+
+  async revokeOAuthGrant(familyId: string) {
+    const { client, accountId } = await this.authorizedAccount();
+    return client.mutation(api.mcp.revokeOAuthGrant, { familyId, accountId });
+  }
+
+  async revokeAllOAuthGrants() {
+    const { client, accountId } = await this.authorizedAccount();
+    return client.mutation(api.mcp.revokeAllOAuthGrants, { accountId });
+  }
+
   async close() {
     this.engine.stop();
     clearTimeout(this.retry);
     await this.client.close();
+  }
+
+  // A client for one call as the user. Its own, so signing in as someone else meanwhile
+  // can't change whose call it is.
+  private async authorized() {
+    if (!this.saved) throw new SessionError("signed_out");
+    const auth = await this.token(false);
+    if (auth) return new ConvexHttpClient(this.url, { auth });
+    if (!this.saved) throw new SessionError("signed_out");
+    throw new SessionError(this.needsSignIn ? "needs_sign_in" : "offline");
+  }
+
+  // `authorized`, with the account signed in when it was asked for.
+  private async authorizedAccount() {
+    const accountId = this.saved?.userId;
+    return { client: await this.authorized(), accountId };
   }
 
   private connect() {

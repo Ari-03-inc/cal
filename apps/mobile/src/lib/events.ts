@@ -14,6 +14,9 @@ export interface EventDetails {
   url?: string;
   calendar: string;
   color: string;
+  // Which event it is, to find its meeting's summary.
+  externalId?: string;
+  occurrenceDate?: string;
 }
 
 /**
@@ -23,7 +26,7 @@ export interface EventDetails {
  */
 export function openEvent(event: ExternalEvent, calendars: readonly DeviceCalendar[]) {
   const calendar = calendars.find((each) => each.id === event.calendarId);
-  const { title, start, end, allDay, location, notes, url } = event;
+  const { title, start, end, allDay, location, notes, url, externalId, occurrenceDate } = event;
   const details: EventDetails = {
     title,
     start,
@@ -34,6 +37,8 @@ export function openEvent(event: ExternalEvent, calendars: readonly DeviceCalend
     url,
     calendar: calendar?.title ?? "",
     color: calendar?.color ?? "#888888",
+    externalId,
+    occurrenceDate,
   };
   const packed = encodeURIComponent(JSON.stringify(details))
     .replaceAll("~", "%7E")
@@ -44,6 +49,9 @@ export function openEvent(event: ExternalEvent, calendars: readonly DeviceCalend
 // The details `openEvent` packed into the route.
 export const unpackEvent = (packed: string): EventDetails =>
   JSON.parse(decodeURIComponent(packed.replaceAll("~", "%")));
+
+export const openMeetingNote = (uuid: string) =>
+  router.push({ pathname: "/meeting-note", params: { uuid } });
 
 // Opens a call by its https link, which iOS hands to the service's app when it's
 // installed and to the browser otherwise.

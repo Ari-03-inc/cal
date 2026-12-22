@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Hardened-runtime exceptions: V8's JIT needs the first two, and EventKit access
-     (Cal and its calkit helper) needs the calendars entitlement. -->
+<!-- Cal itself; what it contains gets entitlements.inherit.plist.
+     Hardened-runtime exceptions: V8's JIT needs the first two, and EventKit access
+     (Cal and its calkit helper) needs the calendars entitlement. The microphone is used by
+     the calaudio helper, but macOS asks on Cal's behalf, so Cal needs that one too. -->
 <plist version="1.0">
   <dict>
     <key>com.apple.security.cs.allow-jit</key>
@@ -9,6 +11,8 @@
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
     <key>com.apple.security.personal-information.calendars</key>
+    <true/>
+    <key>com.apple.security.device.audio-input</key>
     <true/>
   </dict>
 </plist>

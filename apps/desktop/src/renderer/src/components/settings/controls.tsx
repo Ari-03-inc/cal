@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useState } from "react";
 
 /*
  * Layout pieces every settings section shares: a group with a caption heading, and a
@@ -37,22 +37,115 @@ export function Row({ label, note, children }: RowProps) {
 export function RowButton({
   onClick,
   children,
+  label,
   danger,
   disabled,
+  autoFocus,
 }: {
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
+  // Its name for screen readers, when its words alone don't say what it acts on.
+  label?: string;
   danger?: boolean;
   disabled?: boolean;
+  autoFocus?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
+      aria-label={label}
+      // biome-ignore lint/a11y/noAutofocus: for a button that takes the place of the one just pressed.
+      autoFocus={autoFocus}
       className={`h-6 rounded-md px-2 text-small font-medium shadow-[inset_0_0_0_1px_var(--cal-edge)] transition-colors duration-100 hover:bg-hover hover:duration-0 disabled:opacity-50 disabled:hover:bg-transparent ${
         danger ? "text-danger" : "text-ink"
       }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+// A RowButton that asks first: one click turns it into the question, another does it.
+export function ConfirmButton({
+  label,
+  confirm = label,
+  of,
+  onConfirm,
+}: {
+  label: string;
+  // What it acts on, for screen readers, where there are several like it.
+  of?: string;
+  // The second click's words, e.g. "Remove all".
+  confirm?: string;
+  onConfirm: () => void;
+}) {
+  // Undefined until first asked. After an answer the button takes back the focus.
+  const [asking, setAsking] = useState<boolean>();
+  const named = (words: string) => of && `${words} ${of}`;
+  if (!asking)
+    return (
+      <RowButton
+        danger
+        label={named(label)}
+        autoFocus={asking === false}
+        onClick={() => setAsking(true)}
+      >
+        {label}
+      </RowButton>
+    );
+  return (
+    <>
+      <RowButton
+        danger
+        label={named(confirm)}
+        onClick={(event) => {
+          // The second half of a double click on the first button isn't an answer.
+          if (event.detail > 1) return;
+          setAsking(false);
+          onConfirm();
+        }}
+      >
+        {confirm}
+      </RowButton>
+      <RowButton autoFocus label={of && `Cancel, keep ${of}`} onClick={() => setAsking(false)}>
+        Cancel
+      </RowButton>
+    </>
+  );
+}
+
+// Pieces of the small forms that open inside a group.
+export const fieldClass =
+  "h-7 w-full min-w-0 rounded-md bg-hover px-2 text-body text-ink outline-none placeholder:text-ink-3 focus-visible:shadow-[inset_0_0_0_2px_var(--cal-accent)]";
+
+// Escape in a form closes that form alone, not Settings around it.
+export const closeOnEscape = (close: () => void) => (event: KeyboardEvent) => {
+  if (event.key !== "Escape") return;
+  event.stopPropagation();
+  // One that only ends an IME composition belongs to the text field.
+  if (event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  close();
+};
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the control is the child.
+    <label className="flex flex-col gap-1">
+      <span className="text-small text-ink-2">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function SubmitButton({ disabled, children }: { disabled: boolean; children: ReactNode }) {
+  return (
+    <button
+      type="submit"
+      disabled={disabled}
+      className="h-6 rounded-md bg-accent-solid px-2.5 text-small font-medium text-white disabled:opacity-50"
     >
       {children}
     </button>

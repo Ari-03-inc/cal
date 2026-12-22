@@ -5,16 +5,19 @@
   "scripts": {
     "start": "expo start",
     "ios": "expo start --ios",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && tsc -p tests",
+    "test": "TZ=UTC bun test tests",
     "screens": "bun scripts/screens.ts"
   },
   "dependencies": {
     "@better-auth/expo": "1.6.33",
+    "@cal/ai": "workspace:*",
     "@cal/app-core": "workspace:*",
     "@cal/backend": "workspace:*",
     "@cal/calendar-source": "workspace:*",
     "@cal/domain": "workspace:*",
     "@cal/fixtures": "workspace:*",
+    "@cal/intents": "workspace:*",
     "@cal/nlp": "workspace:*",
     "@cal/sync": "workspace:*",
     "@cal/theme": "workspace:*",
@@ -48,6 +51,7 @@
     "uniwind": "1.13.1"
   },
   "devDependencies": {
+    "@types/bun": "^1.4.4",
     "@types/react": "19.3.0",
     "typescript": "7.0.2"
   }

@@ -1,4 +1,4 @@
-import type { History } from "@cal/app-core";
+import type { ExternalChange, History } from "@cal/app-core";
 import type {
   CalendarSource,
   DeviceCalendar,
@@ -28,7 +28,8 @@ import {
 } from "@cal/nlp";
 import { type Literal, prefixKind } from "./entryText";
 import { createStore, useStore } from "./store";
-import { dismissToast, showToast } from "./toast";
+import { showToast } from "./toast";
+import { offerUndo } from "./undo";
 import { deviceZone, zonedDayKey, zonedInstant, zonedMinutes } from "./zones";
 
 /*
@@ -692,9 +693,11 @@ export function eventWriter(
     );
   };
   return {
-    create(input: EventInput) {
+    // `also` is another change that belongs to the same step.
+    create(input: EventInput, also?: ExternalChange) {
       let ref: EventRef | undefined;
       return history.transact("New Event", async (tx) => {
+        if (also) await tx.external(also.run, also.inverse);
         await tx.external(
           async () => {
             const created = await api.createEvent(input);
@@ -882,14 +885,7 @@ export async function deleteWithUndo(
     showToast(`Couldn't delete the event: ${error instanceof Error ? error.message : error}`);
     return;
   }
-  const id = showToast(`Deleted “${event.title}”`, {
-    label: "Undo",
-    run: () => void history.undo(),
-  });
-  const stop = history.subscribe(() => {
-    stop();
-    dismissToast(id);
-  });
+  offerUndo(history, `Deleted “${event.title}”`);
 }
 
 /*

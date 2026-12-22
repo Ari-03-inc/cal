@@ -123,6 +123,46 @@ export const scenes: Scene[] = [
     name: "event-call",
     click: "[data-item^='event:'] > div:has-text('Office hours')",
   },
+  // Recording a call: the setup, a browser's note about its tabs, and the pill.
+  { name: "record-setup", keys: ["Meta+Shift+j"] },
+  {
+    name: "record-setup-browser-dark",
+    dark: true,
+    keys: ["Meta+Shift+j"],
+    click: "[data-record-setup] label:has-text('Google Chrome')",
+  },
+  {
+    name: "recording",
+    keys: ["Meta+Shift+j"],
+    click: "button:text-is('Join & Record')",
+  },
+  {
+    name: "recording-dark",
+    dark: true,
+    keys: ["Meta+Shift+j"],
+    click: "button:text-is('Join & Record')",
+  },
+  // Meeting Notes: the list and four panels, a time gone to, a card being edited, and the
+  // way in from the event.
+  { name: "meeting-notes", keys: ["Meta+k"], text: "Meeting Notes", after: ["Enter"] },
+  {
+    name: "meeting-notes-dark",
+    dark: true,
+    keys: ["Meta+k"],
+    text: "Meeting Notes",
+    after: ["Enter"],
+    click: "[data-evidence]",
+  },
+  {
+    name: "meeting-notes-edit-narrow",
+    width: 760,
+    height: 620,
+    keys: ["Meta+k"],
+    text: "Meeting Notes",
+    after: ["Enter"],
+    click: "[data-proposal] button:text-is('Edit')",
+  },
+  { name: "event-recorded", click: "[data-item^='event:'] > div:has-text('Standup') >> nth=2" },
   // The agenda: today from the top, the now line, Join on the call about to start.
   { name: "agenda", keys: ["a"] },
   { name: "agenda-dark", dark: true, keys: ["a"] },
@@ -363,6 +403,23 @@ export const scenes: Scene[] = [
   { name: "habits", keys: ["3"] },
   { name: "habits-dark", dark: true },
   { name: "habits-narrow", width: 860, height: 700 },
+  // The overview behind the sidebar's Habits heading, and yesterday's open habits.
+  { name: "habits-overview", click: "button[title='Habits Overview']" },
+  { name: "habits-overview-dark", dark: true, click: "button[title='Habits Overview']" },
+  {
+    name: "habits-overview-gym",
+    width: 860,
+    height: 700,
+    steps: [
+      { press: "Meta+k" },
+      { type: "heatmap" },
+      { press: "Enter" },
+      { click: "[data-ledger-habit='Gym']" },
+      { click: "[role=radio]:text-is('21')" },
+    ],
+  },
+  { name: "habits-yesterday", click: "[data-yesterday]" },
+  { name: "habits-yesterday-dark", dark: true, click: "[data-yesterday]" },
   // No habits: the strip's "Add a habit" pill in today's column, "No habits yet" in the
   // sidebar; in a window too narrow for the pill, the dashed + instead.
   { name: "habits-empty", steps: NO_HABITS },
@@ -406,6 +463,22 @@ export const scenes: Scene[] = [
   { name: "list-colors-dark", dark: true, keys: ["Meta+3"] },
   { name: "settings-general", keys: ["Meta+,"] },
   { name: "settings-general-dark", dark: true, keys: ["Meta+,"] },
+  { name: "settings-meetings", keys: ["Meta+,"], click: "[data-section=meetings]" },
+  {
+    name: "settings-meetings-dark",
+    dark: true,
+    keys: ["Meta+,"],
+    click: "[data-section=meetings]",
+  },
+  {
+    name: "settings-meetings-notes",
+    steps: [
+      { press: "Meta+," },
+      { click: "[data-section=meetings]" },
+      { click: "button[aria-label='Edit Standup']" },
+      { wait: 200 },
+    ],
+  },
   { name: "settings-grid", keys: ["Meta+,"], click: "[data-section=grid]" },
   { name: "settings-calendars", keys: ["Meta+,"], click: "[data-section=calendars]" },
   {

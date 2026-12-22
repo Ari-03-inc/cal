@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { Alert, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { session } from "../data/cal";
 import { syncLabel, useAccount, useCalendarAccess } from "../lib/account";
+import { useAiState } from "../lib/ai";
 import { useColors } from "../lib/theme";
 import { HeaderAction, Row, SectionLabel, SheetHeader } from "../ui/controls";
 import { Appearance } from "./Appearance";
@@ -28,12 +29,14 @@ const ACCESS_LABELS: Record<CalendarAccess, string> = {
 };
 
 /*
- * Settings, as a page sheet: the account (sign in, sync status, sign out), light,
+ * Settings, as a page sheet: the account (sign in, sync status, sign out), AI, light,
  * dark and themes, the week start and calendar permission, and the version. Only what this app honors is here.
  */
 export function SettingsSheet() {
   const { auth, sync } = useAccount();
   const { access, request } = useCalendarAccess();
+  const { enabled: aiEnabled } = useAiState();
+  const colors = useColors();
   const { account, device, setAccount } = useSettings();
   const signIn = () => router.push("/sign-in");
 
@@ -88,6 +91,33 @@ export function SettingsSheet() {
                 <ActionRow title="Sign out" destructive last onPress={signOut} />
               </>
             )}
+          </Section>
+
+          <Section title="AI">
+            <Row
+              title="AI"
+              value={aiEnabled ? "On" : "Off"}
+              last
+              onPress={() => router.push("/ai-settings")}
+            >
+              <ChevronRight
+                size={16}
+                color={colors["edge-strong"]}
+                strokeWidth={1.5}
+                absoluteStrokeWidth
+              />
+            </Row>
+          </Section>
+
+          <Section title="Meetings" note="Summaries you sent here from Cal on your Mac.">
+            <Row title="Meeting Notes" last onPress={() => router.push("/meeting-notes")}>
+              <ChevronRight
+                size={16}
+                color={colors["edge-strong"]}
+                strokeWidth={1.5}
+                absoluteStrokeWidth
+              />
+            </Row>
           </Section>
 
           <Section title="Appearance" note={accentNote(device.accent)}>
@@ -148,7 +178,15 @@ const accentNote = (accent: AccentId) =>
     : `Auto follows the device. ${ACCENTS[accent].label} also colors now and today.`;
 
 // A labelled group of rows on one card, with an optional footnote under it.
-function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+export function Section({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note?: string;
+  children: ReactNode;
+}) {
   return (
     <View>
       <SectionLabel>{title}</SectionLabel>
@@ -159,7 +197,7 @@ function Section({ title, note, children }: { title: string; note?: string; chil
 }
 
 // A row that does something: accent text, or red for sign out; a chevron when it navigates.
-function ActionRow({
+export function ActionRow({
   title,
   onPress,
   destructive,

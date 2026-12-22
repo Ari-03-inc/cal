@@ -107,6 +107,10 @@ func eventJSON(_ event: EKEvent) -> [String: Any] {
     "recurring": event.hasRecurrenceRules,
     "busy": event.availability != .free,
   ]
+  if let external = event.calendarItemExternalIdentifier, !external.isEmpty {
+    json["externalId"] = external
+  }
+  if let occurrence = event.occurrenceDate { json["occurrenceDate"] = isoOut.string(from: occurrence) }
   if event.isDetached { json["detached"] = true }
   if let location = event.location, !location.isEmpty { json["location"] = location }
   if let notes = event.notes, !notes.isEmpty { json["notes"] = notes }

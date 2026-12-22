@@ -1,0 +1,19 @@
+{
+  "name": "@cal/ai",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "TZ=UTC bun test",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@cal/intents": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4"
+  }
+}
