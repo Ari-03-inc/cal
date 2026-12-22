@@ -998,8 +998,13 @@ describe("the bundle", () => {
     );
     const odd = `/tmp/a "b" $HOME \`id\` \\ wow! it's/x.mjs`;
     const command = claudeCodeCommand(odd, "/tmp/Bob's data!");
-    for (const shell of ["sh", "zsh"]) {
+    for (const shell of ["sh", "bash", "zsh"]) {
       const words = spawnSync(shell, ["-c", `claude() { printf '%s\\n' "$@"; }; ${command}`]);
+      if (shell !== "sh" && words.error && "code" in words.error && words.error.code === "ENOENT") {
+        continue;
+      }
+      expect(words.error).toBeUndefined();
+      expect(words.status).toBe(0);
       expect(words.stdout.toString().trim().split("\n")).toEqual([
         "mcp",
         "add",
