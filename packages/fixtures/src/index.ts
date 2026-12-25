@@ -291,8 +291,16 @@ export class FixtureCalendar implements CalendarSource {
   private drop(event: Stored) {
     this.stored.splice(this.stored.indexOf(event), 1);
   }
-  // The event as callers see it: no series key, plus the series' first times.
-  private publish({ series, ...event }: Stored): ExternalEvent {
+  // The event as callers see it: no series key, plus the ids that match it across devices
+  // and the series' first times.
+  private publish({ series, ...stored }: Stored): ExternalEvent {
+    const [identifier, original] = stored.id.split("|");
+    // Only occurrences of a series have an original start, as in EventKit.
+    const event = {
+      ...stored,
+      externalId: `${identifier}@fixture`,
+      ...(original && { occurrenceDate: original }),
+    };
     if (!series) return event;
     const first = this.stored
       .filter((each) => each.series === series)
@@ -422,7 +430,15 @@ export function seedFixture(store: LocalStore) {
   block(done, at(day(0), 14), at(day(0), 15, 30), at(day(0), 15, 30).getTime());
   block(retro, at(day(3), 8), at(day(3), 8, 30));
 
-  const gym = store.insert("habits", {
+  // Habits as old as their first entry below. A local insert is always created now, so
+  // these arrive the way another device's would.
+  const habit = (uuid: string, since: DayKey, fields: NewRow<"habits">) => {
+    const created = at(since, 9).getTime();
+    const row = { ...fields, uuid, created_at: created, updated_at: created };
+    store.applyServer([{ table: "habits", uuid, seq: 1, row }]);
+    return uuid;
+  };
+  const gym = habit("fixture-gym", day(-182), {
     title: "Gym",
     kind: "check",
     schedule: "quota",
@@ -431,7 +447,7 @@ export function seedFixture(store: LocalStore) {
     display: "strip",
     position: 0,
   });
-  const read = store.insert("habits", {
+  const read = habit("fixture-read", day(-182), {
     title: "Read",
     kind: "measure",
     target: 20,
@@ -441,7 +457,7 @@ export function seedFixture(store: LocalStore) {
     display: "strip",
     position: 1,
   });
-  store.insert("habits", {
+  const meditate = habit("fixture-meditate", day(-89), {
     title: "Meditate",
     kind: "check",
     schedule: "fixed",
@@ -449,6 +465,20 @@ export function seedFixture(store: LocalStore) {
     display: "strip",
     position: 2,
   });
+  // Half a year of history before this week, with gaps and part-way days, for the heatmap.
+  const past = (habit: string, offset: number, value: number) =>
+    store.insert("habit_entries", {
+      habit_uuid: habit,
+      date: day(offset),
+      value,
+      source: "manual",
+    });
+  for (let offset = -182; offset < 0; offset++) {
+    if (offset < -2 && offset % 9 !== 0)
+      past(read, offset, [20, 25, 20, 8, 20, 15][-offset % 6] ?? 20);
+    if ([0, 2, 5].includes((offset + 182) % 7) && offset % 11 !== 0) past(gym, offset, 1);
+    if (offset > -90 && offset % 5 !== 0) past(meditate, offset, 1);
+  }
   for (const offset of [0, 2]) {
     store.insert("habit_entries", {
       habit_uuid: gym,

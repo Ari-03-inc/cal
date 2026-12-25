@@ -74,6 +74,8 @@ cal/
    ├─ domain/         # types, client IDs, Temporal helpers, all-day dates with no time zone, rrule
    ├─ scheduler/      # pure plan(); bun test snapshot tests
    ├─ nlp/            # Quick Entry parser built on chrono-node
+   ├─ intents/        # pure compileIntents(): requested changes → a reviewable proposal (row diffs, preconditions, scopes)
+   ├─ ai/             # model catalog, capabilities and search, SSE parser, and the OpenAI, Anthropic, Gemini and xAI adapters (no Node or Electron)
    ├─ calendar-source/# ExternalEvent type and CalendarSource interface (EventKit now, Google later)
    ├─ sync/           # local SQLite store, outbox, and the engine that uploads and pulls through Convex (§3.1)
    ├─ app-core/       # React hooks over the local tables, undo stack, command registry (no DOM or React Native imports)

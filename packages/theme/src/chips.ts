@@ -71,6 +71,20 @@ export function blockColors(hue: number, mode: Mode) {
 }
 
 /**
+ * Heatmap fills for a habit's hue, strongest for a done day and stepping back toward the
+ * canvas: logged at least halfway, logged less, then covered by a met quota or interval.
+ */
+export function heatColors(hue: number, mode: Mode) {
+  const light = mode === "light";
+  return {
+    done: toHex(light ? oklch(0.68, 0.13, hue) : oklch(0.72, 0.13, hue)),
+    partHigh: toHex(light ? oklch(0.82, 0.08, hue) : oklch(0.5, 0.09, hue)),
+    partLow: toHex(light ? oklch(0.92, 0.04, hue) : oklch(0.36, 0.05, hue)),
+    covered: toHex(light ? oklch(0.95, 0.03, hue) : oklch(0.32, 0.05, hue)),
+  };
+}
+
+/**
  * Habit colors. A done chip takes the event chip's pale fill and dark text; the ring is
  * the chip's bar. Compact rings (narrow columns) also need `badge`, the done ring's fill
  * behind a white initial (at least 4.5:1 for every hue), `track`, a quiet ring for days

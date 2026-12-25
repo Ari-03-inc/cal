@@ -7,7 +7,13 @@ import {
   quotaCount,
   scheduledWeekdays,
 } from "@cal/domain";
-import { activeHabits, emptyHabit, habitRow } from "../src/renderer/src/lib/habits";
+import {
+  activeHabits,
+  emptyHabit,
+  habitDraft,
+  habitPatch,
+  habitRow,
+} from "../src/renderer/src/lib/habits";
 import { areaForNewProject } from "../src/renderer/src/lib/lists";
 
 describe("habitRow", () => {
@@ -125,6 +131,99 @@ const entry = (habit_uuid: string, date: string, value = 1): HabitEntry => ({
   source: "manual",
   created_at: 0,
   updated_at: 0,
+});
+
+describe("habitDraft", () => {
+  test("opening a habit and saving it unchanged keeps its row", () => {
+    const rows: Partial<Habit>[] = [
+      { rrule: "FREQ=DAILY" },
+      { rrule: "FREQ=WEEKLY;BYDAY=MO,WE,FR" },
+      { schedule: "quota", quota_count: 3, quota_period: "week" },
+      { schedule: "quota", quota_count: 12, quota_period: "month" },
+      { schedule: "interval", interval_days: 3 },
+      { rrule: "FREQ=DAILY", kind: "measure", target: 2 },
+      { rrule: "FREQ=DAILY", kind: "measure", target: 20, unit: "min" },
+      // Targets the times field can't hold stay measures.
+      { rrule: "FREQ=DAILY", kind: "measure", target: 1 },
+      { rrule: "FREQ=DAILY", kind: "measure", target: 2.5 },
+      { rrule: "FREQ=DAILY", kind: "measure", target: 50 },
+      { rrule: "FREQ=DAILY", display: "list" },
+      { rrule: "FREQ=DAILY", display: "flexible_block" },
+    ];
+    for (const fields of rows) {
+      const { uuid, position, created_at, updated_at, ...row } = habit({ uuid: "read", ...fields });
+      const draft = habitDraft({ uuid, position, created_at, updated_at, ...row });
+      expect(habitRow(draft)).toEqual(row);
+    }
+  });
+
+  test("fills in the form's choices", () => {
+    const brush = habit({ uuid: "Brush", kind: "measure", target: 2 });
+    expect(habitDraft(brush)).toMatchObject({ schedule: "daily", track: "times", times: "2" });
+    expect(habitDraft({ ...brush, unit: "min" })).toMatchObject({
+      track: "amount",
+      target: "2",
+      unit: "min",
+    });
+    expect(habitDraft(habit({ uuid: "Gym", rrule: "FREQ=WEEKLY;BYDAY=TU" }))).toMatchObject({
+      title: "Gym",
+      schedule: "weekdays",
+      weekdays: [2],
+      track: "check",
+    });
+  });
+
+  test("an edit clears the fields its new choices don't use", () => {
+    const read = habit({
+      uuid: "Read",
+      kind: "measure",
+      target: 20,
+      unit: "min",
+      schedule: "quota",
+      quota_count: 3,
+      quota_period: "week",
+    });
+    const initial = habitDraft(read);
+    expect(habitPatch({ ...initial, schedule: "daily", track: "check" }, initial)).toEqual({
+      kind: "check",
+      target: null,
+      unit: null,
+      schedule: "fixed",
+      rrule: "FREQ=DAILY",
+      quota_count: null,
+      quota_period: null,
+      interval_days: null,
+    });
+  });
+
+  test("an edit sends only what changed", () => {
+    const initial = habitDraft(
+      habit({ uuid: "Read", kind: "measure", target: 20, unit: "min", rrule: "FREQ=DAILY" }),
+    );
+    expect(habitPatch({ ...initial, title: "Read more" }, initial)).toEqual({ title: "Read more" });
+    expect(habitPatch({ ...initial, display: "list" }, initial)).toEqual({ display: "list" });
+    // Tracking and schedule fields travel with their group, and without the other one.
+    expect(habitPatch({ ...initial, target: "30" }, initial)).toEqual({
+      kind: "measure",
+      target: 30,
+      unit: "min",
+    });
+    expect(habitPatch({ ...initial, schedule: "interval", every: "2" }, initial)).toEqual({
+      schedule: "interval",
+      interval_days: 2,
+      rrule: null,
+      quota_count: null,
+      quota_period: null,
+    });
+  });
+
+  test("an edit that changes nothing is empty", () => {
+    const initial = habitDraft(habit({ uuid: "Gym", rrule: "FREQ=WEEKLY;BYDAY=FR,MO" }));
+    expect(habitPatch(initial, initial)).toEqual({});
+    // Spaces, reordered days and choices not in use don't count.
+    const same = { ...initial, title: " Gym ", weekdays: [5, 1], times: "4", unit: "min" };
+    expect(habitPatch(same, initial)).toEqual({});
+  });
 });
 
 describe("habit progress", () => {

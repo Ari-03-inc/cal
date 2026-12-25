@@ -1,17 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { ExternalEvent } from "@cal/calendar-source";
-import type { Task } from "@cal/domain";
+import type { Habit, Task } from "@cal/domain";
 import {
   callKey,
   type DeskData,
   menuBarTitle,
   menuModel,
   morningSummary,
+  recordingMenu,
+  recordingNotices,
   shownEvents,
   startingCalls,
   summaryDue,
 } from "../src/main/upcoming";
 import type { DeskPrefs } from "../src/shared/api";
+import { IDLE_RECORDING, type RecordingState } from "../src/shared/meetings";
 
 // The suite runs in Los Angeles; "now" is Wednesday the 28th, 10:40.
 const at = (time: string, day = "28") => new Date(`2026-10-${day}T${time}:00-07:00`);
@@ -52,6 +55,8 @@ const desk = (data: Partial<DeskData>): DeskData => ({
   projects: [],
   habits: [],
   entries: [],
+  pauses: [],
+  weekStart: 1,
   ...data,
 });
 
@@ -100,7 +105,11 @@ test("the menu offers today's call and lists what's still to come", () => {
     NOW,
     true,
   );
-  expect(model.join).toEqual({ label: "Join Standup (Zoom)", url: ZOOM.url });
+  expect(model.join).toEqual({
+    label: "Join Standup (Zoom)",
+    url: ZOOM.url,
+    eventId: expect.any(String),
+  });
   expect(model.rows.map((row) => row.label)).toEqual(["10:45 AM   Standup", "12 PM   Lunch"]);
   expect(model.rows[0]?.eventId).toBe(call.id);
   const tomorrow = event("Tomorrow", "09:00", "10:00", {
@@ -140,6 +149,8 @@ test("hidden calendars and declined events stay out", () => {
     ],
     calendarSet: "auto",
     showDeclined: false,
+    freeCalendars: [],
+    defaultCalendar: null,
     hour12: true,
     menuBar: true,
     callNotices: true,
@@ -157,6 +168,27 @@ test("hidden calendars and declined events stay out", () => {
 });
 
 describe("morning summary", () => {
+  test("omits paused habits", () => {
+    const today = "2026-10-28";
+    const walk: Habit = {
+      uuid: "walk",
+      created_at: 0,
+      updated_at: 0,
+      title: "Walk",
+      position: 0,
+      schedule: "fixed",
+      kind: "check",
+      display: "strip",
+    };
+    const habits = [walk, { ...walk, uuid: "read", title: "Read" }];
+    const pause = { uuid: "p", created_at: 0, updated_at: 0, start_date: today, end_date: today };
+    const pauses = [{ ...pause, habit_uuid: walk.uuid }];
+    expect(morningSummary(desk({ habits, pauses }), NOW, true).body).toBe("1 habit");
+    expect(morningSummary(desk({ habits, pauses: [pause] }), NOW, true).body).toBe(
+      "Nothing planned today",
+    );
+  });
+
   test("comes once, at its time or up to four hours late", () => {
     const eight = 8 * 60;
     expect(summaryDue(eight, at("07:59"), undefined)).toBe(false);
@@ -179,5 +211,64 @@ describe("morning summary", () => {
     expect(title).toContain("October 28");
     expect(body).toBe("2 events, first Standup at 9:30 AM · 1 to-do");
     expect(morningSummary(desk({}), at("08:00"), true).body).toBe("Nothing planned today");
+  });
+});
+
+describe("a recording outside the window", () => {
+  const recording = (over: Partial<RecordingState>): RecordingState => ({
+    ...IDLE_RECORDING,
+    status: "recording",
+    meetingId: "m",
+    title: "Standup",
+    ...over,
+  });
+  const rows = (over: Partial<RecordingState>, trouble?: string) =>
+    recordingMenu(recording(over), trouble)?.rows.map((row) => row.label);
+
+  test("asks at the event's end, with both answers", () => {
+    const asking = recording({ scheduledEndPrompt: true });
+    expect(recordingMenu(asking)?.rows.slice(0, 4)).toEqual([
+      { label: "Standup" },
+      { label: "Still in this meeting?" },
+      { label: "Keep Recording", action: "keep" },
+      { label: "Stop Recording", action: "stop" },
+    ]);
+    // Stop is there once.
+    expect(rows(asking)?.filter((label) => label === "Stop Recording")).toHaveLength(1);
+    expect(recordingNotices(asking)).toMatchObject([
+      { title: "Still in this meeting?", actions: [{ action: "stop" }, { action: "keep" }] },
+    ]);
+    expect(recordingNotices(recording({}))).toEqual([]);
+  });
+
+  test("says what is wrong, and interrupts only for what can lose the recording", () => {
+    const warnings: RecordingState["warnings"] = [
+      { kind: "write_failed" },
+      { kind: "silent", track: "app" },
+      { kind: "overflow", track: "mic" },
+      { kind: "overflow", track: "app" },
+    ];
+    expect(rows({ warnings }, "Couldn't stop the recording.")?.slice(0, 5)).toEqual([
+      "Standup",
+      "Couldn't stop the recording.",
+      "Audio can't be saved right now.",
+      "Remote audio is silent.",
+      "Some audio was lost because this Mac couldn't keep up.",
+    ]);
+    expect(recordingNotices(recording({ warnings })).map((notice) => notice.body)).toEqual([
+      "Audio can't be saved right now. Cal keeps recording and tries again.",
+    ]);
+  });
+
+  test("says how one that ended by itself turned out", () => {
+    const failed = { status: "failed", error: "Nothing was recorded." } as const;
+    expect(rows(failed)).toEqual([
+      "Standup: stopped",
+      "Nothing was recorded.",
+      "Show Recording Window",
+    ]);
+    expect(recordingNotices(recording(failed)).map((notice) => notice.body)).toEqual([
+      "Nothing was recorded.",
+    ]);
   });
 });

@@ -59,10 +59,35 @@ export function zonedInstant(day: DayKey, minutes: number, zone: string) {
   return real.length > 0 ? Math.min(...real) : Math.max(...readings);
 }
 
+const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+
+const dayOf = (p: ReturnType<typeof wallParts>): DayKey =>
+  `${pad(p.year, 4)}-${pad(p.month)}-${pad(p.day)}`;
+
+// The wall-clock day of the instant `ms` in `zone`.
+export const toZonedDayKey = (ms: number, zone: string): DayKey => dayOf(wallParts(ms, zone));
+
+// `date` as ISO 8601 with `zone`'s offset at that instant: `toOffsetIso`, in any zone.
+// Milliseconds appear only when there are some, so two instants never read as one.
+export function toZonedOffsetIso(date: Date, zone: string) {
+  const p = wallParts(date.getTime(), zone);
+  const offset = offsetMinutes(date.getTime(), zone);
+  const abs = Math.abs(offset);
+  const ms = date.getUTCMilliseconds();
+  const time = `${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}${ms ? `.${pad(ms, 3)}` : ""}`;
+  return `${dayOf(p)}T${time}${offset >= 0 ? "+" : "-"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+// 0 = Sunday … 6 = Saturday, whatever zone the code runs in.
+export function zonedWeekday(day: DayKey) {
+  const [year = 1970, month = 1, date = 1] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, date)).getUTCDay();
+}
+
 // The wall-clock day of `ms` in `zone` and the time of day in ms.
 function clockOf(ms: number, zone: string) {
   const p = wallParts(ms, zone);
-  const day: DayKey = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+  const day = dayOf(p);
   const fraction = ((ms % 1000) + 1000) % 1000;
   return { day, time: ((p.hour * 60 + p.minute) * 60 + p.second) * 1000 + fraction };
 }

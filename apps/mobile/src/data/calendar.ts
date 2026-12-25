@@ -39,6 +39,8 @@ function toExternal(event: Calendar.Event): ExternalEvent {
     start: iso(event.startDate),
     end: iso(event.endDate),
     allDay: event.allDay,
+    // EventKit's occurrence date. expo-calendar has no counterpart to externalId.
+    ...(event.originalStartDate && { occurrenceDate: iso(event.originalStartDate) }),
     location: event.location || undefined,
     notes: event.notes || undefined,
     url: event.url || undefined,

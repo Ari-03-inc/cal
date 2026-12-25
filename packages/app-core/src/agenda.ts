@@ -6,6 +6,8 @@ import {
   dayStatuses,
   type Habit,
   type HabitEntry,
+  type HabitPause,
+  habitLog,
   inList,
   isOpen,
   isThisEvening,
@@ -44,7 +46,7 @@ export interface AgendaDay {
   tasks: Task[];
   // Open to-dos due that day and not already in `tasks` or `timed`.
   due: Task[];
-  // Today only: habits it's a day for, done ones included.
+  // On `gridToday` only: the habits `today` is a day for, done ones included.
   habits: Habit[];
   timed: TimedEntry[];
 }
@@ -56,8 +58,10 @@ export interface AgendaInput {
   projects: readonly Project[];
   habits: readonly Habit[];
   entries: readonly HabitEntry[];
+  pauses: readonly HabitPause[];
+  weekStart: number;
   gridToday: DayKey;
-  // Today on this device, which habits are logged against.
+  // The habit day, which habits are logged against: until 4am, the day before.
   today: DayKey;
   zone: string;
 }
@@ -116,11 +120,12 @@ export function unscheduledByDay(
 }
 
 // The habits `today` is a day for: logged today, or still open.
-function habitsFor(habits: readonly Habit[], entries: readonly HabitEntry[], today: DayKey) {
+function habitsFor({ habits, entries, pauses, weekStart, today }: AgendaInput) {
   return habits
     .filter((habit) => {
       if (habit.archived_at !== undefined) return false;
-      const status = dayStatuses(habit, entries, today, today).get(today);
+      const log = habitLog(habit, entries, pauses, weekStart);
+      const status = dayStatuses(log, today, today).get(today);
       return status === "done" || status === "open";
     })
     .sort(byPosition);
@@ -128,7 +133,7 @@ function habitsFor(habits: readonly Habit[], entries: readonly HabitEntry[], tod
 
 // What each of `days` holds, in day order; a day with nothing on it has empty lists.
 export function agendaDays(days: readonly DayKey[], input: AgendaInput): AgendaDay[] {
-  const { events, blocks, tasks, projects, habits, entries, gridToday, today, zone } = input;
+  const { events, blocks, tasks, projects, gridToday, zone } = input;
   const todos = unscheduledByDay(days, tasks, blocks, gridToday, zone);
   const taskOf = new Map(tasks.map((task) => [task.uuid, task]));
   const projectOf = new Map(projects.map((project) => [project.uuid, project]));
@@ -197,7 +202,7 @@ export function agendaDays(days: readonly DayKey[], input: AgendaInput): AgendaD
           : tasks
               .filter((task) => isOpen(task) && task.deadline === day && !listed.has(task.uuid))
               .sort(byPosition),
-      habits: day === today ? habitsFor(habits, entries, today) : [],
+      habits: day === gridToday ? habitsFor(input) : [],
       timed: onDay,
     };
   });

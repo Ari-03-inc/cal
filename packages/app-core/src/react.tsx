@@ -1,4 +1,5 @@
 import type { SyncedTable } from "@cal/backend/sync";
+import { type Habit, type HabitEntry, habitLog } from "@cal/domain";
 import {
   createContext,
   type ReactNode,
@@ -79,6 +80,35 @@ export function useTable<T extends SyncedTable>(table: T) {
     (listener) => tables.subscribe(table, listener),
     () => tables.snapshot(table),
   );
+}
+
+// The live habit tables and calendar preference used by both apps.
+export function useHabitData() {
+  const habits = useTable("habits");
+  const entries = useTable("habit_entries");
+  const pauses = useTable("habit_pauses");
+  const { weekStart } = useSettings().account;
+  const logFor = useMemo(() => {
+    // Group first so habitLog resolves the latest entry per day only within each habit.
+    const grouped = new Map<string, HabitEntry[]>();
+    for (const entry of entries.rows) {
+      const group = grouped.get(entry.habit_uuid);
+      if (group) group.push(entry);
+      else grouped.set(entry.habit_uuid, [entry]);
+    }
+    const build = (habit: Habit) =>
+      habitLog(habit, grouped.get(habit.uuid) ?? [], pauses.rows, weekStart);
+    const logs = new Map(habits.rows.map((habit) => [habit.uuid, build(habit)]));
+    return (habit: Habit) => logs.get(habit.uuid) ?? build(habit);
+  }, [habits.rows, entries.rows, pauses.rows, weekStart]);
+  return {
+    habits: habits.rows,
+    entries: entries.rows,
+    pauses: pauses.rows,
+    weekStart,
+    logFor,
+    loaded: habits.loaded && entries.loaded && pauses.loaded,
+  };
 }
 
 export const useActions = () => useCal().actions;

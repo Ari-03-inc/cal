@@ -1,0 +1,41 @@
+{
+  "fill": {
+    "linear-gradient": ["srgb:0.9608,0.6196,0.0431,1.0", "srgb:0.8510,0.4667,0.0235,1.0"]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "cal-light.png",
+          "name": "Cal Light",
+          "hidden-specializations": [
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "cal-dark.png",
+          "name": "Cal Dark",
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ]
+        }
+      ],
+      "name": "Cal"
+    }
+  ],
+  "supported-platforms": {
+    "circles": ["watchOS"],
+    "squares": "shared"
+  }
+}

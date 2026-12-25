@@ -24,11 +24,17 @@ import { EventPopover } from "./components/EventPopover";
 import { DaysView } from "./components/grid/DaysView";
 import { MonthView } from "./components/grid/MonthView";
 import { YearView } from "./components/grid/YearView";
+import { HabitsOverview } from "./components/HabitsOverview";
 import { IcsDrop } from "./components/IcsDrop";
-import { NewHabit } from "./components/NewHabit";
+import { ProposalReviewSheet } from "./components/mcp/ProposalReviewSheet";
+import { MeetingNotes } from "./components/meetings/MeetingNotes";
+import { RecordingPill } from "./components/meetings/RecordingPill";
+import { RecordSetup } from "./components/meetings/RecordSetup";
+import { EditHabit, NewHabit } from "./components/NewHabit";
 import { Palette } from "./components/Palette";
 import { Pane, useSidebarPeek } from "./components/Pane";
 import { PaneToggles } from "./components/PaneToggles";
+import { PauseHabits } from "./components/PauseHabits";
 import { QuickEntry } from "./components/QuickEntry";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { Sidebar } from "./components/Sidebar";
@@ -42,12 +48,13 @@ import { UpdatePrompt } from "./components/UpdatePrompt";
 import { Welcome } from "./components/Welcome";
 import { ZonePicker } from "./components/ZonePicker";
 import { useAccount, useCalendarAccess } from "./lib/account";
+import { useAiOnlineRefresh } from "./lib/ai";
 import { AppContext, type AppState } from "./lib/app";
 import { useCalendarSet } from "./lib/calendarSets";
 import { useCalendars, useChipPalette, useEvents, visibleEvents } from "./lib/calendars";
-import { useNow, useToday } from "./lib/clock";
+import { useHabitToday, useNow, useToday } from "./lib/clock";
 import { useData } from "./lib/data";
-import { useDeskPrefs, useReveal } from "./lib/desk";
+import { useDeskPrefs, useProposalLinks, useReveal } from "./lib/desk";
 import { useKeyboard } from "./lib/keyboard";
 import { isSmartList } from "./lib/lists";
 import { clampWidth } from "./lib/panes";
@@ -191,6 +198,7 @@ export function App() {
   const data = useData();
   useListFallback(data.projects, data.areas);
   const today = useToday();
+  const habitToday = useHabitToday();
   const now = useNow();
   const mode = useMode();
   const colors = usePalette();
@@ -201,6 +209,7 @@ export function App() {
   setTimeFormat(account.timeFormat);
   useSettingsEffects(account, device, today);
   useGlobalKeyNotice();
+  useAiOnlineRefresh();
   const calendars = useCalendars();
   const palette = useChipPalette(calendars, mode, device.calendarColors, colors.canvas);
   const { set: calendarSet, hidden } = useCalendarSet(calendars, device);
@@ -211,6 +220,10 @@ export function App() {
   const sidebar = useUi((state) => state.sidebar);
   const tasks = useUi((state) => state.tasks);
   const overlay = useUi((state) => state.overlay);
+  const meetingNotesKey = useUi((state) => state.meetingNotesKey);
+  const recordSetupKey = useUi((state) => state.recordSetupKey);
+  const proposalId = useUi((state) => state.proposalId);
+  const proposalKey = useUi((state) => state.proposalKey);
   const travelZone = useUi((state) => state.travelZone);
   const zone = travelZone ?? account.primaryZone ?? deviceZone;
   const peek = useSidebarPeek(
@@ -267,6 +280,7 @@ export function App() {
   );
   useDeskPrefs(account, device);
   useReveal(gridToday, account.showWeekends, zone);
+  useProposalLinks();
 
   // After a write from this window, everything read from the calendar.
   const refresh = useCallback(async () => {
@@ -289,6 +303,7 @@ export function App() {
       refreshEvents: refresh,
       mode,
       today,
+      habitToday,
       days,
       account,
       device,
@@ -309,6 +324,7 @@ export function App() {
       refresh,
       mode,
       today,
+      habitToday,
       days,
       account,
       device,
@@ -351,17 +367,31 @@ export function App() {
         <EventPopover />
         <IcsDrop />
         <SpanDialog />
-        <Toast />
         {overlay === "palette" && <Palette />}
         {overlay === "shortcuts" && <ShortcutSheet />}
         {overlay === "quickEntry" && <QuickEntry />}
         {overlay === "signIn" && <SignInSheet />}
         {overlay === "newHabit" && <NewHabit />}
+        {overlay === "editHabit" && <EditHabit />}
+        {overlay === "pauseHabits" && <PauseHabits />}
+        {overlay === "habitsOverview" && <HabitsOverview />}
         {overlay === "settings" && <SettingsPanel auth={auth} sync={sync} />}
         {overlay === "zonePicker" && <ZonePicker />}
+        {overlay === "meetingNotes" && (
+          <MeetingNotes key={meetingNotesKey} account={{ auth, sync }} />
+        )}
+        {overlay === "recordSetup" && <RecordSetup key={recordSetupKey} />}
+        {overlay === "proposal" && proposalId && (
+          <ProposalReviewSheet key={`${proposalId}:${proposalKey}`} proposalId={proposalId} />
+        )}
         {overlay === "welcome" && (
           <Welcome auth={auth} access={access} requestAccess={requestAccess} />
         )}
+        {/* One column, so a toast sits on top of the recording pill instead of over it. */}
+        <div className="pointer-events-none fixed inset-x-4 bottom-6 z-50 flex flex-col items-center gap-2 *:pointer-events-auto">
+          <Toast />
+          <RecordingPill />
+        </div>
         {/* Last, so it floats over an open panel (Settings > About asks for a check). */}
         <UpdatePrompt />
       </div>

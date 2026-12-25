@@ -3,16 +3,19 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./settings": "./src/settings.ts"
   },
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@cal/ai": "workspace:*",
     "@cal/backend": "workspace:*",
     "@cal/calendar-source": "workspace:*",
     "@cal/domain": "workspace:*",
+    "@cal/intents": "workspace:*",
     "@cal/nlp": "workspace:*",
     "@cal/sync": "workspace:*",
     "@cal/theme": "workspace:*"

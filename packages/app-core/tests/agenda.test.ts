@@ -71,6 +71,8 @@ function titles(input: Partial<AgendaInput>) {
     projects: [],
     habits: [],
     entries: [],
+    pauses: [],
+    weekStart: 1,
     gridToday: TODAY,
     today: TODAY,
     zone: ZONE,
@@ -179,6 +181,35 @@ describe("agendaDays", () => {
     expect(days["29"]?.habits).toEqual([]);
   });
 
+  test("after midnight, shows habits under the new day by the habit day still in progress", () => {
+    // 1:30am on Thursday the 29th: habits still count for Wednesday the 28th.
+    const walk = habit("Walk", { schedule: "interval", interval_days: 2 });
+    const days = titles({
+      gridToday: "2026-10-29",
+      today: TODAY,
+      habits: [
+        walk,
+        habit("Wednesdays", { rrule: "FREQ=WEEKLY;BYDAY=WE" }),
+        habit("Thursdays", { rrule: "FREQ=WEEKLY;BYDAY=TH" }),
+      ],
+      // Done on Wednesday, so listed as done; judged on Thursday it would be covered.
+      entries: [
+        {
+          uuid: "e",
+          created_at: 0,
+          updated_at: 0,
+          habit_uuid: walk.uuid,
+          date: TODAY,
+          value: 1,
+          source: "manual",
+        },
+      ],
+    });
+    expect(days["28"]?.habits).toEqual([]);
+    expect(days["29"]?.habits).toEqual(["Walk", "Wednesdays"]);
+    expect(days["30"]?.habits).toEqual([]);
+  });
+
   test("cuts days at midnight in the zone shown, not the device's", () => {
     // 23:30 Wednesday in UTC is Thursday morning in Tokyo.
     const late = event("Late call", "2026-10-28T23:30Z", "2026-10-28T23:45Z");
@@ -191,4 +222,13 @@ describe("agendaDays", () => {
     expect(titles({})["30"]?.empty).toBe(true);
     expect(titles({ tasks: [task("Due", { deadline: "2026-10-30" })] })["30"]?.empty).toBe(false);
   });
+});
+
+test("Agenda omits paused habits", () => {
+  const walk = habit("Walk");
+  const habits = [walk, habit("Read")];
+  const pause = { uuid: "p", created_at: 0, updated_at: 0, start_date: TODAY, end_date: TODAY };
+  const pauses = [{ ...pause, habit_uuid: walk.uuid }];
+  expect(titles({ habits, pauses })["28"]?.habits).toEqual(["Read"]);
+  expect(titles({ habits, pauses: [pause] })["28"]?.habits).toEqual([]);
 });

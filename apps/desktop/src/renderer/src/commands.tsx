@@ -2,6 +2,7 @@ import { type Command, useActions, useCommands, useHistory, useSettings } from "
 import { addDays, fromDayKey, isOpen, toDayKey, toOffsetIso } from "@cal/domain";
 import { useRef } from "react";
 import { type AuthState, CAPTURE_COMMAND } from "../../shared/api";
+import { isActive } from "../../shared/meetings";
 import type { AppState } from "./lib/app";
 import { setName } from "./lib/calendarSets";
 import { closeCard, openCard } from "./lib/card";
@@ -17,6 +18,7 @@ import {
   openEdit,
   spanFor,
 } from "./lib/events";
+import { activeHabits } from "./lib/habits";
 import {
   areaForNewProject,
   newTaskIn,
@@ -25,7 +27,13 @@ import {
   SMART_TITLES,
   tasksIn,
 } from "./lib/lists";
-import { joinCall } from "./lib/meetings";
+import {
+  canControl,
+  joinAndTranscribe,
+  joinCall,
+  meetingsActions,
+  meetingsState,
+} from "./lib/meetings";
 import { PANES } from "./lib/panes";
 import { revealBlock } from "./lib/reveal";
 import {
@@ -34,6 +42,10 @@ import {
   type ListId,
   moveView,
   moveWeek,
+  openHabitsOverview,
+  openMeetingNotes,
+  openPauseHabits,
+  openRecordSetup,
   openSettings,
   openZonePicker,
   select,
@@ -46,6 +58,7 @@ import {
   togglePane,
   ui,
 } from "./lib/ui";
+import { redoStep, undoStep } from "./lib/undo";
 import { zonedDayKey } from "./lib/zones";
 
 /*
@@ -402,6 +415,30 @@ export function useAppCommands(app: AppState, auth: AuthState, requestAccess: ()
         run: () => ui.set({ overlay: "newHabit" }),
       },
       {
+        id: "habit.overview",
+        title: "Habits Overview",
+        group: "To-Do",
+        aliases: ["habit history", "heatmap", "ledger", "streaks"],
+        run: () => openHabitsOverview(),
+      },
+      {
+        id: "habit.pause",
+        title: "Pause Habits…",
+        group: "To-Do",
+        aliases: ["break", "rest", "time off", "away", "vacation", "sick"],
+        run: () => openPauseHabits(),
+      },
+      {
+        id: "habit.resume",
+        title: "Resume Habits",
+        group: "To-Do",
+        enabled: () => {
+          const { habitToday, data } = latest.current;
+          return activeHabits(data.habits).some((habit) => data.logFor(habit).isPaused(habitToday));
+        },
+        run: () => void actions.resumeHabits(latest.current.habitToday),
+      },
+      {
         id: "task.quickEntry",
         title: "Quick Entry",
         group: "To-Do",
@@ -704,6 +741,61 @@ export function useAppCommands(app: AppState, auth: AuthState, requestAccess: ()
         run: () => joinCall(latest.current.events, latest.current.upcoming),
       },
       {
+        id: "meeting.join",
+        title: "Join & Transcribe",
+        group: "Calendar",
+        when: "The selected event's call, or the next one",
+        keys: ["mod+shift+j"],
+        aliases: ["record call", "transcript", "meeting notes", "zoom", "teams"],
+        run: () => joinAndTranscribe(latest.current.events, latest.current.upcoming),
+      },
+      {
+        id: "meeting.record",
+        title: "Start Recording…",
+        group: "Calendar",
+        when: "Nothing is being recorded",
+        aliases: ["record meeting", "transcribe", "audio", "microphone"],
+        enabled: () => {
+          const recording = meetingsState()?.recording;
+          return !recording || !isActive(recording);
+        },
+        run: () => openRecordSetup(),
+      },
+      {
+        id: "meeting.notes",
+        title: "Meeting Notes",
+        group: "Calendar",
+        when: "Recorded meetings, their transcripts and notes",
+        aliases: ["transcripts", "recordings", "summary", "action items", "minutes"],
+        run: () => openMeetingNotes(),
+      },
+      {
+        id: "meeting.pause",
+        title: "Pause / Resume Recording",
+        group: "Calendar",
+        when: "A meeting is being recorded",
+        enabled: canControl,
+        run: () => void meetingsActions.togglePaused(),
+      },
+      {
+        id: "meeting.mute",
+        title: "Mute / Unmute My Recording",
+        group: "Calendar",
+        when: "A meeting is being recorded",
+        aliases: ["microphone"],
+        enabled: canControl,
+        run: () => void meetingsActions.toggleMuted(),
+      },
+      {
+        id: "meeting.stop",
+        title: "Stop Recording",
+        group: "Calendar",
+        when: "A meeting is being recorded",
+        aliases: ["end recording", "finish"],
+        enabled: canControl,
+        run: () => void meetingsActions.stop(),
+      },
+      {
         id: "event.delete",
         title: "Delete Event",
         group: "Calendar",
@@ -876,18 +968,41 @@ export function useAppCommands(app: AppState, auth: AuthState, requestAccess: ()
         run: () => openSettings(),
       },
       {
+        id: "settings.ai",
+        title: "AI Settings…",
+        group: "General",
+        aliases: [
+          "models",
+          "api key",
+          "openai",
+          "chatgpt",
+          "anthropic",
+          "claude",
+          "gemini",
+          "grok",
+        ],
+        run: () => openSettings("ai"),
+      },
+      {
+        id: "settings.connectedApps",
+        title: "Connected Apps Settings…",
+        group: "General",
+        aliases: ["mcp", "claude", "chatgpt", "assistants", "connected apps"],
+        run: () => openSettings("connectedApps"),
+      },
+      {
         id: "edit.undo",
         title: "Undo",
         group: "General",
         keys: ["mod+z"],
-        run: () => void history.undo(),
+        run: () => void undoStep(history),
       },
       {
         id: "edit.redo",
         title: "Redo",
         group: "General",
         keys: ["mod+shift+z"],
-        run: () => void history.redo(),
+        run: () => void redoStep(history),
       },
       {
         id: "account.signIn",

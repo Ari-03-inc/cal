@@ -1,25 +1,14 @@
+import { meetingNoteFor, useTable } from "@cal/app-core";
 import { meetingOf, placeOf, toDayKey } from "@cal/domain";
 import { chipColorsFromHex } from "@cal/theme";
 import { router } from "expo-router";
-import { MapPin, Video } from "lucide-react-native";
-import { Text, View } from "react-native";
+import { ChevronRight, MapPin, NotebookText, Video } from "lucide-react-native";
+import { Pressable, Text, View } from "react-native";
 import { useApp } from "../lib/app";
-import { joinMeeting } from "../lib/events";
+import { type EventDetails, joinMeeting, openMeetingNote } from "../lib/events";
 import { useColors } from "../lib/theme";
 import { formatRange, formatRelativeDay, formatWeekday } from "../lib/time";
 import { Button, HeaderAction, SheetHeader } from "../ui/controls";
-
-interface EventSheetProps {
-  title: string;
-  start: string;
-  end: string;
-  allDay: boolean;
-  location?: string;
-  notes?: string;
-  url?: string;
-  calendar: string;
-  color: string;
-}
 
 // A device event, read-only on the phone for now: when, where, which calendar, notes,
 // and a button to join its call.
@@ -33,7 +22,9 @@ export function EventSheet({
   url,
   calendar,
   color,
-}: EventSheetProps) {
+  externalId,
+  occurrenceDate,
+}: EventDetails) {
   const { today, mode } = useApp();
   const colors = useColors();
   // Links may carry the color without "#", since "#" would start a URL fragment.
@@ -42,6 +33,12 @@ export function EventSheet({
   const to = new Date(end);
   const day = toDayKey(from);
   const meeting = meetingOf({ url, location, notes });
+  const summary = meetingNoteFor(useTable("meeting_notes").rows, {
+    externalId,
+    occurrenceDate,
+    title,
+    start,
+  });
   const place = placeOf({ url, location, notes });
   const PlaceIcon = place && place === meeting?.service ? Video : MapPin;
   const when = allDay
@@ -86,6 +83,27 @@ export function EventSheet({
               <Text className="flex-1 text-body text-ink">{place}</Text>
             </View>
           ) : null}
+          {summary && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => openMeetingNote(summary.uuid)}
+              className="h-12 flex-row items-center gap-3 border-t border-grid px-4 active:bg-hover"
+            >
+              <NotebookText
+                size={16}
+                color={colors["ink-2"]}
+                strokeWidth={1.5}
+                absoluteStrokeWidth
+              />
+              <Text className="flex-1 text-body text-ink">Meeting Notes</Text>
+              <ChevronRight
+                size={16}
+                color={colors["edge-strong"]}
+                strokeWidth={1.5}
+                absoluteStrokeWidth
+              />
+            </Pressable>
+          )}
         </View>
         {notes ? <Text className="mt-5 px-1 text-body text-ink-2">{notes}</Text> : null}
       </View>

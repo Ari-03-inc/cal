@@ -11,10 +11,19 @@ directories:
   buildResources: build
 files:
   - out/**/*
+  # In Resources instead, where other programs can open them.
+  - "!out/mcp"
   - package.json
 extraResources:
   - from: native/calkit/.build/release/calkit
     to: calkit
+  - from: native/calaudio/.build/release/calaudio
+    to: calaudio
+  # What AI assistants start to reach Cal (scripts/build-mcpb.ts).
+  - from: out/mcp/cal-mcp.mjs
+    to: mcp/cal-mcp.mjs
+  - from: out/mcp/Cal-Local.mcpb
+    to: mcp/Cal-Local.mcpb
 npmRebuild: false
 mac:
   target:
@@ -24,15 +33,21 @@ mac:
     - target: zip
       arch: [arm64]
   category: public.app-category.productivity
-  icon: build/icon.icns
+  icon: build/Cal.icon
+  darkModeSupport: true
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
+  # Electron's helpers and calkit: the same, less the microphone.
+  entitlementsInherit: build/entitlements.inherit.plist
+  # Gives calaudio its own, smaller entitlements (build/entitlements.audio.plist).
+  sign: ./scripts/sign.mjs
   extendInfo:
     NSCalendarsFullAccessUsageDescription: Cal shows and edits the events in your calendars.
     # Notifications stay on screen with their Join button until dismissed.
     NSUserNotificationAlertStyle: alert
     NSCalendarsUsageDescription: Cal shows and edits the events in your calendars.
+    NSMicrophoneUsageDescription: Cal records your voice during meetings when you choose Join & Transcribe or Start Recording.
+    NSAudioCaptureUsageDescription: Cal captures meeting audio from your call app to create local transcripts and notes.
 dmg:
   title: Cal
   # A plain window and the stock volume icon: no background image and no custom icon,
@@ -46,6 +61,6 @@ protocols:
     schemes: [dev.aritra.cal]
 publish:
   provider: github
-  owner: AritraBonTerra
+  owner: Ari-03-inc
   repo: cal
   releaseType: release

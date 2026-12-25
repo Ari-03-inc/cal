@@ -1,4 +1,5 @@
 import type { DayStatus } from "@cal/domain";
+import { type habitColors, ringDash, ringDot } from "@cal/theme";
 import { Check } from "lucide-react";
 
 /*
@@ -16,7 +17,8 @@ const GAP = 2;
 /**
  * The stroke of a habit ring inside an svg `size` wide: with `segments` > 1, that many
  * arcs starting at 12 o'clock, the first `fraction` of them in `lit`; otherwise one
- * ring in `unlit` with the progress arc over it. `dashed` marks a day a quota covers.
+ * ring in `unlit` with the progress arc over it. A paused or covered day always
+ * uses its own pattern for the track, even for a times-a-day habit.
  */
 export function RingStroke({
   size,
@@ -25,7 +27,7 @@ export function RingStroke({
   segments,
   lit,
   unlit,
-  dashed,
+  status,
 }: {
   size: number;
   r: number;
@@ -33,7 +35,7 @@ export function RingStroke({
   segments: number;
   lit: string;
   unlit: string;
-  dashed?: boolean;
+  status: DayStatus | "future";
 }) {
   const c = 2 * Math.PI * r;
   const circle = {
@@ -44,7 +46,9 @@ export function RingStroke({
     strokeWidth: STROKE,
     transform: `rotate(-90 ${size / 2} ${size / 2})`,
   };
-  if (segments > 1) {
+  const paused = status === "paused" ? ringDash(c) : undefined;
+  const covered = status === "covered" ? ringDot(c) : undefined;
+  if (segments > 1 && !paused && !covered) {
     const arc = c / segments - GAP;
     const done = Math.round(fraction * segments);
     return Array.from({ length: segments }, (_, index) => (
@@ -60,7 +64,13 @@ export function RingStroke({
   }
   return (
     <>
-      <circle {...circle} stroke={unlit} strokeDasharray={dashed ? "2 2" : undefined} />
+      <circle
+        {...circle}
+        stroke={paused ? "var(--cal-ink-3)" : unlit}
+        strokeDasharray={paused?.dashArray ?? covered?.dashArray}
+        strokeDashoffset={paused?.dashOffset}
+        strokeLinecap={covered ? "round" : "butt"}
+      />
       {fraction > 0 && (
         <circle
           {...circle}
@@ -73,7 +83,7 @@ export function RingStroke({
   );
 }
 
-// A 12px progress ring; done shows a check, covered days a dashed ring, future days a faint one.
+// A 12px progress ring; done shows a check, covered days dots, pauses dashes, future days a faint one.
 export function HabitRing({
   fraction,
   status,
@@ -95,7 +105,7 @@ export function HabitRing({
       </span>
     );
   }
-  const quiet = status === "covered" || status === "future" || status === "missed";
+  const quiet = status !== "open";
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden className="shrink-0">
       <RingStroke
@@ -106,7 +116,7 @@ export function HabitRing({
         lit={color}
         // Part-way, the rest of the ring steps back so the progress reads.
         unlit={quiet || fraction > 0 ? "var(--cal-edge-strong)" : color}
-        dashed={status === "covered"}
+        status={status}
       />
     </svg>
   );
@@ -132,6 +142,55 @@ export function QuotaPips({
           style={{ background: index < count ? color : "var(--cal-edge-strong)" }}
         />
       ))}
+    </span>
+  );
+}
+
+// Compact columns put a habit initial inside a 16px ring.
+export function InitialRing({
+  letter,
+  fraction,
+  segments,
+  status,
+  colors,
+}: {
+  letter: string;
+  fraction: number;
+  segments: number;
+  status: DayStatus | "future";
+  colors: ReturnType<typeof habitColors>;
+}) {
+  const text = "relative text-[9px] leading-none font-semibold";
+  if (fraction >= 1) {
+    return (
+      <span
+        className="flex h-4 w-4 items-center justify-center rounded-full text-white"
+        style={{ background: colors.badge }}
+      >
+        <span className={text}>{letter}</span>
+      </span>
+    );
+  }
+  const quiet = status !== "open";
+  return (
+    <span
+      className="relative flex h-4 w-4 items-center justify-center"
+      style={{
+        color: status === "paused" ? "var(--cal-ink-3)" : quiet ? colors.initial : colors.label,
+      }}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="absolute inset-0">
+        <RingStroke
+          size={16}
+          r={7.25}
+          fraction={fraction}
+          segments={segments}
+          lit={colors.ring}
+          unlit={quiet || fraction > 0 ? colors.track : colors.ring}
+          status={status}
+        />
+      </svg>
+      <span className={text}>{letter}</span>
     </span>
   );
 }

@@ -5,8 +5,9 @@ import { CalendarPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../lib/app";
 import { defaultCalendar, eventWriter } from "../lib/events";
-import { dismissToast, showToast } from "../lib/toast";
+import { showToast } from "../lib/toast";
 import { closeOverlay, jumpTo } from "../lib/ui";
+import { offerUndo } from "../lib/undo";
 import { zonedDayKey } from "../lib/zones";
 
 // An .ics file larger than this is a whole calendar's export, not an invitation.
@@ -88,15 +89,7 @@ export function IcsDrop() {
         skipped > 0 && `${skipped} skipped`,
         exceptions > 0 && "repeats may differ from the file",
       ].filter(Boolean);
-      const id = showToast([added, ...notes].join(" · "), {
-        label: "Undo",
-        run: () => void history.undo(),
-      });
-      // Undo is for this step alone: another one takes the offer away.
-      const stop = history.subscribe(() => {
-        stop();
-        dismissToast(id);
-      });
+      offerUndo(history, [added, ...notes].join(" · "));
     };
     window.addEventListener("dragover", onOver);
     window.addEventListener("dragleave", onLeave);

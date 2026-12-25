@@ -363,18 +363,15 @@ function TaskLine({ task, day }: { task: Task; day: DayKey }) {
   );
 }
 
-// Today's habits as chips: a tap logs one, a long press takes one back.
+// Today's habits as chips, logged to the habit day: a tap logs one, a long press takes one back.
 function Habits({ day }: { day: AgendaDay }) {
-  const { data, mode, today } = useApp();
+  const { data, mode, habitToday } = useApp();
   const actions = useActions();
   return (
     <View className="flex-row flex-wrap gap-x-1.5 gap-y-3 px-4 py-2">
       {day.habits.map((habit) => {
-        const { value, done, fraction, segments, next, less } = habitDay(
-          habit,
-          data.entries,
-          day.day,
-        );
+        const log = data.logFor(habit);
+        const { value, done, fraction, segments, next, less } = habitDay(log, habitToday);
         const colors = habitColors(hueFor(habit), mode);
         return (
           <Pressable
@@ -384,8 +381,8 @@ function Habits({ day }: { day: AgendaDay }) {
             accessibilityLabel={habit.title}
             accessibilityHint="Logs one. Long press takes one back."
             hitSlop={{ top: 6, bottom: 6 }}
-            onPress={() => void actions.logHabit(habit.uuid, day.day, next)}
-            onLongPress={() => void actions.logHabit(habit.uuid, day.day, less)}
+            onPress={() => void actions.logHabit(habit.uuid, habitToday, next)}
+            onLongPress={() => void actions.logHabit(habit.uuid, habitToday, less)}
             className={`h-8 flex-row items-center gap-1.5 rounded-full pr-3 pl-2 ${
               done ? "" : "bg-hover"
             }`}
@@ -402,7 +399,7 @@ function Habits({ day }: { day: AgendaDay }) {
               className={`text-small font-medium ${done ? "" : "text-ink-2"}`}
               style={[done && { color: colors.label }, tnum]}
             >
-              {label(habit, day.day, value, done, data.entries, today)}
+              {label(log, habitToday, value, done, habitToday)}
             </Text>
           </Pressable>
         );

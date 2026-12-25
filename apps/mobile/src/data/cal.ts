@@ -48,7 +48,10 @@ if (fixture) {
     // First fixture launch: nothing to delete.
   }
 }
-export const store = new LocalStore(openDatabase(dbName), { newId: randomUUID });
+export const store = new LocalStore(openDatabase(dbName), {
+  newId: randomUUID,
+  ...(fixture && { now: () => now().getTime() }),
+});
 if (fixture) seedFixture(store);
 
 export const calendar = fixture ? new FixtureCalendar() : deviceCalendar;

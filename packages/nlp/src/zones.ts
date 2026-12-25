@@ -1,4 +1,4 @@
-import { offsetMinutes, toOffsetIso, wallParts } from "@cal/domain";
+import { offsetMinutes, toOffsetIso, toZonedDayKey, wallParts } from "@cal/domain";
 
 /*
  * Time zones named in text. Abbreviations stand for a zone's family (PST, PDT and PT
@@ -42,11 +42,16 @@ export function isoIn(ms: number, zone?: string) {
 }
 
 /**
- * A Date whose device-local fields read as the wall clock of `zone` at the instant `ms`.
- * The parser works in device-local dates (chrono does), so parsing "in another zone"
- * means parsing against this shifted clock and converting results with zonedInstant.
+ * The wall clock of `zone` at the instant `ms`: its day, its minute of the day, and
+ * `reference`, a Date whose device-local fields read the same, for chrono, which works in
+ * device-local dates. Take days from `reference` but never the time: where the device's
+ * own clocks skip that hour, it reads an hour late (still on the right day).
  */
-export function wallDate(ms: number, zone: string) {
+export function wallClock(ms: number, zone: string) {
   const p = wallParts(ms, zone);
-  return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return {
+    today: toZonedDayKey(ms, zone),
+    nowMin: p.hour * 60 + p.minute,
+    reference: new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second),
+  };
 }

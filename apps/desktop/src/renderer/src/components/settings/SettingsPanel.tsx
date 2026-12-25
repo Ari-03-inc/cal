@@ -5,8 +5,11 @@ import {
   Keyboard,
   LayoutGrid,
   type LucideIcon,
+  Mic,
   Palette,
+  Plug,
   Settings2,
+  Sparkles,
   User,
 } from "lucide-react";
 import type { AuthState, SyncStatus } from "../../../../shared/api";
@@ -14,10 +17,13 @@ import { closeOverlay, type SettingsSection, ui, useUi } from "../../lib/ui";
 import { Overlay } from "../ui";
 import { AboutSection } from "./AboutSection";
 import { AccountSection } from "./AccountSection";
+import { AiSection } from "./AiSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { CalendarsSection } from "./CalendarsSection";
 import { GeneralSection } from "./GeneralSection";
 import { GridSection } from "./GridSection";
+import { McpSection } from "./McpSection";
+import { MeetingsSection } from "./MeetingsSection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { ZonesSection } from "./ZonesSection";
 
@@ -33,6 +39,9 @@ const SECTIONS: { id: SettingsSection; title: string; icon: LucideIcon }[] = [
   { id: "zones", title: "Time zones", icon: Globe },
   { id: "calendars", title: "Calendars", icon: CalendarDays },
   { id: "account", title: "Account", icon: User },
+  { id: "ai", title: "AI", icon: Sparkles },
+  { id: "meetings", title: "Meetings", icon: Mic },
+  { id: "connectedApps", title: "Connected apps", icon: Plug },
   { id: "shortcuts", title: "Shortcuts", icon: Keyboard },
   { id: "about", title: "About", icon: Info },
 ];
@@ -80,6 +89,9 @@ export function SettingsPanel({ auth, sync }: { auth: AuthState; sync: SyncStatu
           {section === "zones" && <ZonesSection />}
           {section === "calendars" && <CalendarsSection />}
           {section === "account" && <AccountSection auth={auth} sync={sync} />}
+          {section === "ai" && <AiSection />}
+          {section === "meetings" && <MeetingsSection account={{ auth, sync }} />}
+          {section === "connectedApps" && <McpSection account={{ auth, sync }} />}
           {section === "shortcuts" && <ShortcutsSection />}
           {section === "about" && <AboutSection />}
         </div>

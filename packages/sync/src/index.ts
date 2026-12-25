@@ -11,6 +11,7 @@ export {
   type AuthAdapter,
   type AuthState,
   Session,
+  SessionError,
   type SessionStorage,
   type SyncStatus,
 } from "./session";

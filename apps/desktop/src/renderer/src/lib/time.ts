@@ -90,6 +90,9 @@ export const formatMonthYear = (day: DayKey) => monthYear.format(fromDayKey(day)
 // "November": a month name alone (Upcoming's month headings).
 export const formatMonth = (day: DayKey) => monthLong.format(fromDayKey(day));
 
+// "Oct", over the habit heatmap's columns.
+export const formatMonthShort = (day: DayKey) => monthShort.format(fromDayKey(day));
+
 // The toolbar title for a span: "October 2026" or "Oct – Nov 2026".
 export function formatSpan(first: DayKey, last: DayKey) {
   if (first.slice(0, 7) === last.slice(0, 7)) return formatMonthYear(first);

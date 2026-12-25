@@ -1,15 +1,24 @@
 import { useActions } from "@cal/app-core";
-import { type ReactNode, useState } from "react";
+import type { Habit } from "@cal/domain";
+import { type ReactNode, useEffect, useState } from "react";
 import { useApp } from "../lib/app";
-import { emptyHabit, type HabitDraft, type HabitSchedule, habitRow } from "../lib/habits";
-import { closeOverlay } from "../lib/ui";
+import {
+  emptyHabit,
+  type HabitDraft,
+  type HabitSchedule,
+  habitDraft,
+  habitPatch,
+  habitRow,
+} from "../lib/habits";
+import { closeOverlay, useUi } from "../lib/ui";
 import { Keycaps, Overlay, Segmented } from "./ui";
 
 /*
  * New Habit… (⌘K, the dashed + in the habit strip, or the + in the sidebar's Habits): a
  * title, how often (every day, specific weekdays, N times per week or month, or every N
  * days) and what a day logs: done or not, a number of times, or an amount toward a
- * target. Enter creates it in the day strip; Escape cancels.
+ * target. Enter creates it in the day strip; Escape cancels. Edit… in a habit's menu
+ * opens the same form filled in.
  */
 
 const SCHEDULES: readonly { value: HabitSchedule; label: string }[] = [
@@ -24,36 +33,61 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const inputClass =
   "h-7 rounded-md bg-canvas px-2 text-body text-ink shadow-[inset_0_0_0_1px_var(--cal-edge)] outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--cal-accent)]";
 
-export function NewHabit() {
+export const NewHabit = () => <HabitForm />;
+
+export function EditHabit() {
+  const { data } = useApp();
+  const uuid = useUi((state) => state.editHabitUuid);
+  const habit = data.habits.find((row) => row.uuid === uuid);
+  // A habit deleted while its form is open takes the form with it.
+  useEffect(() => {
+    if (!habit) closeOverlay();
+  }, [habit]);
+  return habit && <HabitForm key={habit.uuid} habit={habit} />;
+}
+
+function HabitForm({ habit }: { habit?: Habit }) {
   const { account } = useApp();
   const actions = useActions();
-  const [draft, setDraft] = useState<HabitDraft>(emptyHabit);
+  // Kept from when the form opened: `habit` itself follows edits synced from other devices.
+  const [initial] = useState<HabitDraft>(habit ? habitDraft(habit) : emptyHabit);
+  const [draft, setDraft] = useState(initial);
+  const title = habit ? "Edit Habit" : "New Habit";
+  const submit = habit ? "Save" : "Create";
   const row = habitRow(draft);
   const set = (patch: Partial<HabitDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const week = Array.from({ length: 7 }, (_, index) => (account.weekStart + index) % 7);
 
-  const create = () => {
+  const save = () => {
     if (!row) return;
     closeOverlay();
-    void actions.createHabit(row);
+    if (!habit) return void actions.createHabit(row);
+    const patch = habitPatch(draft, initial);
+    if (Object.keys(patch).length > 0) void actions.updateHabit(habit.uuid, patch, "Edit Habit");
   };
 
   return (
-    <Overlay onClose={closeOverlay} width={440} label="New Habit">
+    <Overlay onClose={closeOverlay} width={440} label={title}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: routes Enter and Escape for the whole form. */}
       <div
         onKeyDown={(event) => {
           // Keys stay in the form: typing never runs the window's shortcuts.
           event.stopPropagation();
           // Enter on a button presses that button (Cancel, a schedule choice).
-          if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) create();
+          // Enter that commits an input method's text isn't a save.
+          if (
+            event.key === "Enter" &&
+            !event.nativeEvent.isComposing &&
+            !(event.target instanceof HTMLButtonElement)
+          )
+            save();
           else if (event.key === "Escape") closeOverlay();
           else return;
           event.preventDefault();
         }}
       >
         <div className="flex flex-col gap-3 p-4">
-          <h2 className="text-title-3 font-semibold text-ink">New Habit</h2>
+          <h2 className="text-title-3 font-semibold text-ink">{title}</h2>
           <input
             // biome-ignore lint/a11y/noAutofocus: the form opens to be typed into.
             autoFocus
@@ -166,7 +200,7 @@ export function NewHabit() {
         </div>
         <div className="flex h-11 items-center gap-4 border-t border-grid px-4 text-caption text-ink-3">
           <span className="flex items-center gap-1">
-            <Keycaps binding="enter" /> Create
+            <Keycaps binding="enter" /> {submit}
           </span>
           <span className="flex items-center gap-1">
             <Keycaps binding="escape" /> Cancel
@@ -182,10 +216,10 @@ export function NewHabit() {
           <button
             type="button"
             disabled={!row}
-            onClick={create}
+            onClick={save}
             className="h-7 rounded-md bg-accent-solid px-3 text-small font-medium text-white disabled:bg-active disabled:text-ink-3"
           >
-            Create
+            {submit}
           </button>
         </div>
       </div>

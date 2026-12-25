@@ -31,8 +31,10 @@ export interface AppState {
   invited: readonly ExternalEvent[];
   refreshEvents: () => Promise<void>;
   mode: Mode;
-  // Today on this Mac: what to-dos and habits count as today.
+  // Today on this Mac: what to-dos count as today.
   today: DayKey;
+  // Today for habits, which stays on the day before until 4am.
+  habitToday: DayKey;
   // Days shown by the current view, first to last.
   days: readonly DayKey[];
   account: AccountSettings;

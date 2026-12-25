@@ -1,4 +1,4 @@
-import { type DayKey, toDayKey } from "@cal/domain";
+import { type DayKey, habitTodayAt, toDayKey } from "@cal/domain";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { now } from "../data/cal";
 
@@ -24,3 +24,6 @@ export function ClockProvider({ children }: { children: ReactNode }) {
 export const useNow = () => useContext(ClockContext);
 
 export const useToday = (): DayKey => toDayKey(useNow());
+
+// The day habits are logged against, which turns over at 4am; the calendar's at midnight.
+export const useHabitToday = (): DayKey => habitTodayAt(useNow());

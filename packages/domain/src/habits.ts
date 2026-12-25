@@ -1,24 +1,23 @@
 import {
   addDays,
   type DayKey,
-  daysBetween,
+  dayRange,
   daysInMonth,
+  logicalToday,
   startOfMonth,
   startOfWeek,
-  toDayKey,
   weekday,
 } from "./dates";
-import type { Habit, HabitEntry } from "./tasks";
+import type { Habit, HabitEntry, HabitPause } from "./tasks";
 
 /*
- * Habit progress, always derived from the entry log (PLAN §5.4). The main number is
- * Loop's habit strength; streaks allow one missed day but never two in a row; the total
- * never resets.
+ * Habit progress derives from entries and pauses (PLAN §5.4). Loop strength tracks
+ * consistency, streaks forgive one miss at a time, and the total never resets.
  */
 
-// How a day stands for a habit: done (logged), covered (a quota or interval already
-// met), off (a fixed habit's unscheduled day), missed, or open (today, not yet done).
-export type DayStatus = "done" | "covered" | "off" | "missed" | "open";
+// A day can be done, paused, off (nothing due), covered by a met quota or interval,
+// missed (past due), or open (due today).
+export type DayStatus = "done" | "paused" | "off" | "covered" | "missed" | "open";
 
 const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
@@ -51,6 +50,52 @@ export function latestEntries(entries: readonly HabitEntry[]) {
   return [...latest.values()];
 }
 
+// Resolve offline duplicates once for all the views of this habit.
+export function habitLog(
+  habit: Habit,
+  entries: readonly HabitEntry[],
+  pauses: readonly HabitPause[] = [],
+  weekStart = 1,
+) {
+  const own = latestEntries(entries.filter((entry) => entry.habit_uuid === habit.uuid));
+  const values = new Map(own.map((entry) => [entry.date, entry.value]));
+  const matching = pauses.filter((pause) => !pause.habit_uuid || pause.habit_uuid === habit.uuid);
+  const covers = (day: DayKey) => (pause: HabitPause) =>
+    pause.start_date <= day && day <= pause.end_date;
+  const pausesOn = (day: DayKey): readonly HabitPause[] => matching.filter(covers(day));
+  return {
+    habit,
+    values,
+    pauses: matching,
+    isPaused: (day: DayKey) => matching.some(covers(day)),
+    pausesOn,
+    pauseOn: (day: DayKey) => pausesOn(day)[0],
+    weekStart,
+  };
+}
+
+export type HabitLog = ReturnType<typeof habitLog>;
+
+// Habit days run from 4am to 4am, so a habit logged at 1am counts for the day before.
+const DAY_START_HOUR = 4;
+
+// The habit day in progress at `now`.
+export const habitTodayAt = (now: Date) => logicalToday(now, DAY_START_HOUR);
+
+// The first habit day a habit counts from. Backfilled entries can predate its creation.
+export function habitStart({ habit, values }: HabitLog) {
+  let first = habitTodayAt(new Date(habit.created_at));
+  for (const day of values.keys()) if (day < first) first = day;
+  return first;
+}
+
+// Also accept the original (habit, entries, day) form for single-day reads.
+type DayArgs =
+  | [log: HabitLog, day: DayKey]
+  | [habit: Habit, entries: readonly HabitEntry[], day: DayKey];
+const logAndDay = (args: DayArgs) =>
+  args.length === 2 ? args : ([habitLog(args[0], args[1]), args[2]] as const);
+
 // Whether a logged value counts as done: any check, or reaching a measure's target.
 export const isDone = (habit: Habit, value: number) =>
   habit.kind === "check" ? value > 0 : value >= (habit.target ?? 1);
@@ -73,11 +118,10 @@ const MAX_SEGMENTS = 6;
  * - `next`, the value a click logs: one more for a times-a-day habit, the whole target
  *   otherwise (also from part-way), and 0 (clear the day) once the day is done;
  * - `less`, the value an ⌥-click or long press logs: one time fewer, or 0.
- * `entries` holds one entry per habit and day (see latestEntries).
  */
-export function habitDay(habit: Habit, entries: readonly HabitEntry[], day: DayKey) {
-  const value =
-    entries.find((entry) => entry.habit_uuid === habit.uuid && entry.date === day)?.value ?? 0;
+export function habitDay(...args: DayArgs) {
+  const [{ habit, values }, day] = logAndDay(args);
+  const value = values.get(day) ?? 0;
   const target = habit.kind === "measure" ? (habit.target ?? 1) : 1;
   const done = isDone(habit, value);
   const times = countsTimes(habit);
@@ -93,20 +137,34 @@ export function habitDay(habit: Habit, entries: readonly HabitEntry[], day: DayK
   };
 }
 
-// Days a quota habit was done in the period holding `day`: its Monday-to-Sunday week or
-// its calendar month. Undefined for habits without a quota.
-export function quotaCount(habit: Habit, entries: readonly HabitEntry[], day: DayKey) {
-  if (habit.schedule !== "quota") return undefined;
+// Targets use the full calendar period, even while the period is still open.
+// A check on a paused day still counts without adding that day back to the target.
+function quotaPeriod(log: HabitLog, day: DayKey, first: DayKey, through?: DayKey) {
+  const { habit, values, weekStart } = log;
   const month = habit.quota_period === "month";
-  const first = month ? startOfMonth(day) : startOfWeek(day);
-  const last = addDays(first, month ? daysInMonth(day) - 1 : 6);
-  return entries.filter(
-    (entry) =>
-      entry.habit_uuid === habit.uuid &&
-      entry.date >= first &&
-      entry.date <= last &&
-      isDone(habit, entry.value),
-  ).length;
+  const start = month ? startOfMonth(day) : startOfWeek(day, weekStart);
+  const length = month ? daysInMonth(day) : 7;
+  const base = habit.quota_count ?? 1;
+  let count = 0;
+  let eligible = 0;
+  for (const date of dayRange(start, length)) {
+    if (date < first) continue;
+    if (!log.isPaused(date)) eligible++;
+    if ((!through || date <= through) && isDone(habit, values.get(date) ?? 0)) count++;
+  }
+  const target = eligible === 0 ? 0 : Math.max(1, Math.round((base * eligible) / length));
+  return { start, end: addDays(start, length - 1), count, target, base };
+}
+
+export function quotaProgress(log: HabitLog, day: DayKey) {
+  if (log.habit.schedule !== "quota") return undefined;
+  const { count, target, base } = quotaPeriod(log, day, habitStart(log));
+  return { count, target, base };
+}
+
+export function quotaCount(...args: DayArgs) {
+  const [log, day] = logAndDay(args);
+  return quotaProgress(log, day)?.count;
 }
 
 /**
@@ -114,12 +172,14 @@ export function quotaCount(habit: Habit, entries: readonly HabitEntry[], day: Da
  * like a count per week: "1/2 today", "15/20 min", "2/5 this week". A habit with both
  * shows both, shortened ("1/2 day · 2/5 wk"). "" for a habit that's simply done or not.
  */
-export function habitProgress(habit: Habit, entries: readonly HabitEntry[], today: DayKey) {
-  const count = quotaCount(habit, entries, today);
-  const quota = count === undefined ? undefined : `${count}/${habit.quota_count ?? 1}`;
+export function habitProgress(...args: DayArgs) {
+  const [log, today] = logAndDay(args);
+  const { habit } = log;
+  const progress = quotaProgress(log, today);
+  const quota = progress && `${progress.count}/${progress.target}`;
   const month = habit.quota_period === "month";
   if (habit.kind !== "measure") return quota ? `${quota} this ${month ? "month" : "week"}` : "";
-  const { value, target } = habitDay(habit, entries, today);
+  const { value, target } = habitDay(log, today);
   const amount = `${value}/${target}`;
   const unit = habit.unit ? ` ${habit.unit}` : "";
   if (quota) return `${amount}${unit || " day"} · ${quota} ${month ? "mo" : "wk"}`;
@@ -141,91 +201,112 @@ function frequency(habit: Habit) {
   }
 }
 
-/**
- * Status of each day from `from` to `today` inclusive. Quotas count within a rolling
- * window (7 or 30 days) so a habit done 3 times this week covers its other days.
- */
-export function dayStatuses(
-  habit: Habit,
-  entries: readonly HabitEntry[],
-  from: DayKey,
-  today: DayKey,
-) {
-  const done = new Set(
-    latestEntries(entries)
-      .filter((entry) => entry.habit_uuid === habit.uuid && isDone(habit, entry.value))
-      .map((entry) => entry.date),
-  );
+// Status from `from` through `today`. A quota is settled once per calendar period.
+export function dayStatuses(log: HabitLog, from: DayKey, today: DayKey) {
+  const { habit, values } = log;
+  const done = (day: DayKey) => isDone(habit, values.get(day) ?? 0);
   const fixedDays = scheduledWeekdays(habit);
+  const first = habitStart(log);
   const statuses = new Map<DayKey, DayStatus>();
-  for (let day = from; day <= today; day = addDays(day, 1)) {
-    if (done.has(day)) {
-      statuses.set(day, "done");
-      continue;
-    }
-    if (habit.schedule === "fixed" && !fixedDays.includes(weekday(day))) {
-      statuses.set(day, "off");
-      continue;
-    }
-    let covered = false;
+  let period: ReturnType<typeof quotaPeriod> | undefined;
+  const statusOn = (day: DayKey): DayStatus => {
+    if (done(day)) return "done";
+    if (log.isPaused(day)) return "paused";
+    if (habit.schedule === "fixed" && !fixedDays.includes(weekday(day))) return "off";
     if (habit.schedule === "quota") {
-      const window = habit.quota_period === "month" ? 30 : 7;
-      let count = 0;
-      for (let back = 1; back < window; back++) if (done.has(addDays(day, -back))) count++;
-      covered = count >= (habit.quota_count ?? 1);
+      if (day < first) return "off";
+      if (!period || day > period.end) period = quotaPeriod(log, day, first, today);
+      if (period.target === 0) return "off";
+      if (period.count >= period.target) return "covered";
+      if (day < today && today <= period.end) return "off";
     }
     if (habit.schedule === "interval") {
-      const interval = Math.max(1, habit.interval_days ?? 1);
-      for (let back = 1; back < interval && !covered; back++)
-        covered = done.has(addDays(day, -back));
+      for (let back = 1; back < (habit.interval_days ?? 1); back++) {
+        if (done(addDays(day, -back))) return "covered";
+      }
     }
-    statuses.set(day, covered ? "covered" : day === today ? "open" : "missed");
-  }
+    return day === today ? "open" : "missed";
+  };
+  for (let day = from; day <= today; day = addDays(day, 1)) statuses.set(day, statusOn(day));
   return statuses;
 }
 
 export interface HabitStats {
   // Loop's habit strength, 0–1.
   score: number;
-  // Consecutive successful days, forgiving single misses.
   streak: number;
+  streakUnit: "day" | "week" | "month";
   total: number;
 }
 
-/**
- * Strength, streak and total for a habit as of `today`. Strength follows Loop:
- * `score = previous·m + checked·(1−m)` per day with `m = 0.5^(√f/13)`, where `f` is
- * expected completions per day, so frequent habits respond faster.
- */
-export function habitStats(
-  habit: Habit,
-  entries: readonly HabitEntry[],
-  today: DayKey,
-): HabitStats {
-  const own = latestEntries(entries).filter((entry) => entry.habit_uuid === habit.uuid);
-  const first =
-    [toDayKey(new Date(habit.created_at)), ...own.map((entry) => entry.date)].sort()[0] ?? today;
-  const statuses = dayStatuses(habit, own, first, today);
-  const multiplier = 0.5 ** (Math.sqrt(frequency(habit)) / 13);
-
-  let score = 0;
-  for (const status of statuses.values()) {
-    if (status === "open" || status === "off") continue;
-    score = score * multiplier + (status === "missed" ? 0 : 1) * (1 - multiplier);
-  }
-
+function quotaStreak(log: HabitLog, first: DayKey, today: DayKey) {
   let streak = 0;
-  let missedBefore = false;
-  for (let day = today; daysBetween(first, day) >= 0; day = addDays(day, -1)) {
-    const status = statuses.get(day);
-    if (status === "done") streak++;
-    if (status === "missed") {
-      if (missedBefore) break;
-      missedBefore = true;
-      continue;
+  let graceUsed = false;
+  let day = today;
+  while (day >= first) {
+    const period = quotaPeriod(log, day, first, today);
+    day = addDays(period.start, -1);
+    if (!period.target) continue;
+    if (period.count >= period.target) {
+      streak++;
+      graceUsed = false;
+    } else if (period.end < today) {
+      if (graceUsed) break;
+      graceUsed = true;
     }
-    if (status === "done" || status === "covered") missedBefore = false;
   }
+  return streak;
+}
 
-  return { score, streak, total: own.filter((entry) => isDone(habit, entry.value)).length };
+function dayStreak(statuses: Map<DayKey, DayStatus>) {
+  let streak = 0;
+  let graceUsed = false;
+  for (const status of [...statuses.values()].reverse()) {
+    if (status === "done") streak++;
+    if (status === "done" || status === "covered") graceUsed = false;
+    if (status === "missed") {
+      if (graceUsed) break;
+      graceUsed = true;
+    }
+  }
+  return streak;
+}
+
+/**
+ * Loop strength is an exponential moving average. Each scored day contributes
+ * `score = previous·m + credit·(1−m)` with `m = 0.5^(√f/13)`, where `f` is expected
+ * completions per scored day. Quotas use rolling credit independently of calendar streaks.
+ */
+export function habitStats(log: HabitLog, today: DayKey): HabitStats {
+  const { habit } = log;
+  const first = habitStart(log);
+  const statuses = dayStatuses(log, first, today);
+  const multiplier = 0.5 ** (Math.sqrt(frequency(habit)) / 13);
+  const quota = habit.schedule === "quota";
+  const window = habit.quota_period === "month" ? 30 : 7;
+  const recent: number[] = [];
+  let sum = 0;
+  let score = 0;
+  let total = 0;
+  for (const [day, status] of statuses) {
+    if (status === "paused") continue;
+    if (status === "done") total++;
+    const { fraction } = habitDay(log, day);
+    let credit = status === "covered" ? 1 : fraction;
+    if (quota) {
+      // Unsettled days occupy a slot in the window, but don't step the score.
+      recent.push(fraction);
+      sum += fraction;
+      if (recent.length > window) sum -= recent.shift() ?? 0;
+      credit = Math.min(1, sum / (habit.quota_count ?? 1));
+    }
+    if (status === "open" || status === "off") continue;
+    score = score * multiplier + credit * (1 - multiplier);
+  }
+  return {
+    score,
+    streak: quota ? quotaStreak(log, first, today) : dayStreak(statuses),
+    streakUnit: quota ? (habit.quota_period ?? "week") : "day",
+    total,
+  };
 }

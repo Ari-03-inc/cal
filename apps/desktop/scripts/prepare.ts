@@ -1,7 +1,8 @@
 /*
- * Gets the dev Electron app ready to read calendars: builds `calkit` and adds the
- * calendar usage descriptions to node_modules' Electron.app, since macOS asks for
- * calendar access on behalf of the app that starts the helper. Safe to run repeatedly.
+ * Gets the dev Electron app ready to read calendars and record meetings: builds the
+ * `calkit` and `calaudio` helpers and sets their usage descriptions in node_modules'
+ * Electron.app, since macOS asks for access on behalf of the app that starts the helper.
+ * Safe to run repeatedly.
  */
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,15 +14,27 @@ const run = (command: string[]) => {
   if (result.exitCode !== 0) throw new Error(`${command.join(" ")} failed`);
 };
 
-run(["swift", "build", "-c", "release", "--package-path", "native/calkit"]);
+for (const helper of ["calkit", "calaudio"])
+  run(["swift", "build", "-c", "release", "--package-path", `native/${helper}`]);
 
 const electron = dirname(createRequire(join(root, "package.json")).resolve("electron"));
 const plist = join(electron, "dist/Electron.app/Contents/Info.plist");
 if (!existsSync(plist)) throw new Error(`No Electron.app at ${plist}`);
 
-const usage = "Cal shows and edits the events in your calendars.";
-for (const key of ["NSCalendarsFullAccessUsageDescription", "NSCalendarsUsageDescription"]) {
-  const has =
-    Bun.spawnSync(["/usr/libexec/PlistBuddy", "-c", `Print :${key}`, plist]).exitCode === 0;
-  if (!has) run(["/usr/libexec/PlistBuddy", "-c", `Add :${key} string ${usage}`, plist]);
+const calendars = "Cal shows and edits the events in your calendars.";
+const usage = {
+  NSCalendarsFullAccessUsageDescription: calendars,
+  NSCalendarsUsageDescription: calendars,
+  NSMicrophoneUsageDescription:
+    "Cal records your voice during meetings when you choose Join & Transcribe or Start Recording.",
+  NSAudioCaptureUsageDescription:
+    "Cal captures meeting audio from your call app to create local transcripts and notes.",
+};
+const plistBuddy = "/usr/libexec/PlistBuddy";
+for (const [key, text] of Object.entries(usage)) {
+  // Electron.app comes with its own text for some of these.
+  const current = Bun.spawnSync([plistBuddy, "-c", `Print :${key}`, plist]);
+  if (current.exitCode !== 0) run([plistBuddy, "-c", `Add :${key} string ${text}`, plist]);
+  else if (current.stdout.toString().trim() !== text)
+    run([plistBuddy, "-c", `Set :${key} ${text}`, plist]);
 }

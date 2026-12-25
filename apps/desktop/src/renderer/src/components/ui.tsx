@@ -80,6 +80,26 @@ export function IconButton({ label, className = "", children, ...rest }: IconBut
   );
 }
 
+/**
+ * Keeps Tab and ⇧Tab inside the element handling the key, wrapping at its ends. Between
+ * them, and for every other key, the browser's own behavior stands.
+ */
+export function trapTab(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "Tab") return;
+  const stops = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(
+      "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex]",
+    ),
+  ].filter((element) => element.tabIndex >= 0);
+  const from = document.activeElement;
+  const ahead = event.shiftKey
+    ? Node.DOCUMENT_POSITION_PRECEDING
+    : Node.DOCUMENT_POSITION_FOLLOWING;
+  if (from && stops.some((stop) => from.compareDocumentPosition(stop) & ahead)) return;
+  event.preventDefault();
+  stops.at(event.shiftKey ? -1 : 0)?.focus();
+}
+
 interface OverlayProps {
   onClose: () => void;
   children: ReactNode;
@@ -106,10 +126,14 @@ export function Overlay({
   onKeyDown,
 }: OverlayProps) {
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; Escape closes too.
     <div
       className="fixed inset-0 z-40 flex justify-center bg-[oklch(0_0_0/0.18)]"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+      // On mousedown, whose default would move focus off whatever closing hands it to.
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        onClose();
       }}
       style={{ paddingTop: kind === "sheet" ? 0 : height ? "12vh" : "20vh" }}
     >
@@ -146,7 +170,8 @@ interface ContextMenuProps {
   onClose: () => void;
 }
 
-// A right-click menu at a window point; closes on a click elsewhere or Escape.
+// A right-click menu at a window point; closes on a click elsewhere or Escape. Keys stay
+// inside it, so none runs a shortcut on what's behind.
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -166,10 +191,9 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
       role="menu"
       tabIndex={-1}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onClose();
-        }
+        event.stopPropagation();
+        if (event.key === "Escape") onClose();
+        else trapTab(event);
       }}
       className="pop-in fixed z-50 w-48 origin-top-left rounded-lg bg-raised p-1 shadow-float outline-none"
       style={{ left, top }}
@@ -201,18 +225,20 @@ interface SwitchProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: string;
+  disabled?: boolean;
 }
 
 // A Mac-style switch: 26×16, accent when on.
-export function Switch({ checked, onChange, label }: SwitchProps) {
+export function Switch({ checked, onChange, label, disabled }: SwitchProps) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-4 w-[26px] shrink-0 rounded-full transition-colors duration-100 ${
+      className={`relative h-4 w-[26px] shrink-0 rounded-full transition-colors duration-100 disabled:opacity-50 ${
         checked ? "bg-accent-solid" : "bg-edge-strong"
       }`}
     >
@@ -428,6 +454,7 @@ export function Select<T extends string | number>({
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (event: PointerEvent) => {
@@ -438,19 +465,25 @@ export function Select<T extends string | number>({
   }, [open]);
   const current = options.find((option) => option.value === value);
   return (
-    <div ref={ref} className="relative shrink-0" style={{ width }}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape closes the list from the button or an option.
+    <div
+      ref={ref}
+      className="relative shrink-0"
+      style={{ width }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        setOpen(false);
+        trigger.current?.focus();
+      }}
+    >
       <button
+        ref={trigger}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={label}
         onClick={() => setOpen((state) => !state)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && open) {
-            event.stopPropagation();
-            setOpen(false);
-          }
-        }}
         className={`flex h-6 w-full items-center justify-between gap-2 rounded-md pr-1.5 pl-2 text-small hover:bg-hover ${
           quiet
             ? current

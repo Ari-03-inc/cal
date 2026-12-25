@@ -1,7 +1,17 @@
 import { httpRouter } from "convex/server";
-import { httpAction } from "./_generated/server";
-import { authComponent, createAuth } from "./auth";
+import { type ActionCtx, httpAction } from "./_generated/server";
+import { authComponent, browserSignIn, createAuth } from "./auth";
 import { handoffToken } from "./handoff";
+import { handleMcp } from "./mcp/http";
+import { AUTHORIZE_PATH, handleAuthorize } from "./oauth/authorize";
+import {
+  authorizationServer,
+  jwks,
+  type OAuthConfig,
+  oauthConfig,
+  protectedResource,
+} from "./oauth/config";
+import { handleRevoke, handleToken } from "./oauth/token";
 
 const http = httpRouter();
 authComponent.registerRoutes(http, createAuth);
@@ -41,5 +51,56 @@ http.route({
     );
   }),
 });
+
+/*
+ * Remote MCP (mcp/) and the OAuth server that guards it (oauth/). Both are off on a
+ * deployment without MCP_JWT_PRIVATE_KEY.
+ */
+const withOAuth = (
+  handler: (ctx: ActionCtx, request: Request, config: OAuthConfig) => Response | Promise<Response>,
+) =>
+  httpAction(async (ctx, request) => {
+    const config = await oauthConfig();
+    return config
+      ? handler(ctx, request, config)
+      : Response.json({ error: "Remote MCP isn't set up here" }, { status: 503 });
+  });
+
+// Public, and the same for everyone. Browser-based clients read them too.
+const publicJson = (document: (config: OAuthConfig) => object) =>
+  withOAuth((_ctx, _request, config) =>
+    Response.json(document(config), {
+      headers: { "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" },
+    }),
+  );
+
+for (const [path, document] of [
+  ["/.well-known/oauth-protected-resource/mcp", protectedResource],
+  ["/.well-known/oauth-authorization-server", authorizationServer],
+  ["/.well-known/mcp-jwks.json", jwks],
+] as const)
+  http.route({ path, method: "GET", handler: publicJson(document) });
+
+for (const method of ["GET", "POST"] as const)
+  http.route({
+    path: AUTHORIZE_PATH,
+    method,
+    handler: withOAuth((ctx, request, config) =>
+      handleAuthorize(ctx, request, config, browserSignIn(ctx)),
+    ),
+  });
+http.route({ path: "/oauth/token", method: "POST", handler: withOAuth(handleToken) });
+http.route({ path: "/oauth/revoke", method: "POST", handler: withOAuth(handleRevoke) });
+
+http.route({ path: "/mcp", method: "POST", handler: withOAuth(handleMcp) });
+// There are no streams to open and no sessions to end.
+for (const method of ["GET", "DELETE"] as const)
+  http.route({
+    path: "/mcp",
+    method,
+    handler: httpAction(
+      async () => new Response(null, { status: 405, headers: { Allow: "POST" } }),
+    ),
+  });
 
 export default http;

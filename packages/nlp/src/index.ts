@@ -6,6 +6,7 @@ import {
   fromDayKey,
   localTimeZone,
   meetingFromUrl,
+  minuteOfDay,
   startOfMonth,
   startOfWeek,
   toDayKey,
@@ -32,7 +33,7 @@ import type {
   Token,
   TokenKind,
 } from "./types";
-import { isoIn, wallDate } from "./zones";
+import { isoIn, wallClock } from "./zones";
 
 export { type Piece, pieces } from "./pieces";
 export type * from "./types";
@@ -150,9 +151,13 @@ export function parseQuickEntry(text: string, context: ParseContext): QuickEntry
   // out against that zone's wall clock; `realNow` stays the actual instant.
   const home = context.timeZone ?? localTimeZone();
   const realNow = context.now;
-  const now = context.timeZone ? wallDate(realNow.getTime(), home) : realNow;
-  const today = toDayKey(now);
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const {
+    today,
+    nowMin,
+    reference: now,
+  } = context.timeZone
+    ? wallClock(realNow.getTime(), context.timeZone)
+    : { today: toDayKey(realNow), nowMin: minuteOfDay(realNow), reference: realNow };
   const s = new Scanner(text, context.literals ?? []);
   const weekStart = context.weekStartsOn ?? 1;
 
@@ -628,7 +633,7 @@ export function parseQuickEntry(text: string, context: ParseContext): QuickEntry
     reminderDay ??= day ?? (reminder.startMin <= nowMin ? addDays(today, 1) : today);
     entry.reminder_at = isoIn(
       zonedInstant(reminderDay, reminder.startMin, reminder.zone ?? home),
-      reminder.zone,
+      reminder.zone ?? context.timeZone,
     );
   }
   return entry;

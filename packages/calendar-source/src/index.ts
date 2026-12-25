@@ -22,6 +22,17 @@ export interface ExternalEvent {
   calendarId: string;
   // EventKit's item identifier, which Apple Calendar's own links use; Mac only.
   itemId?: string;
+  // Hints for finding the same event on another device or in another source, never keys.
+  // EventKit lets several events carry one external id, Exchange gives an event different
+  // ones on different platforms, and either field may be missing, so a match can come up
+  // empty or ambiguous and callers must cope with both.
+  //
+  // The calendar server's id for the event, shared by every occurrence of a series; Mac
+  // only. An event not yet synced may have none.
+  externalId?: string;
+  // When this occurrence of a repeating event was first scheduled to start, which stays put
+  // when it is moved; absent on one-off events. Compare as an instant: the offset is local.
+  occurrenceDate?: string;
   title: string;
   // ISO 8601 instants with offset. All-day events span local midnights.
   start: string;

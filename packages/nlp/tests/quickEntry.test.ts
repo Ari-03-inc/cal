@@ -878,3 +878,13 @@ test("a multi-day to-do range runs to the last date's time", () => {
   if (task.kind !== "task") throw new Error("expected a to-do");
   expect(task.estimate_min).toBe((2 * 24 + 10) * 60);
 });
+
+test("a reminder in a named zone ignores the device's own clock changes", () => {
+  // 02:30 on Mar 8 is the hour Los Angeles, this file's device zone, skips.
+  const parsed = parseQuickEntry("Email Anna remind me at 3am", {
+    now: new Date("2026-03-08T02:30:00Z"),
+    kind: "task",
+    timeZone: "UTC",
+  });
+  expect(parsed.reminder_at).toBe("2026-03-08T03:00:00+00:00");
+});

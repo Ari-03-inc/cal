@@ -119,6 +119,10 @@ export function meetingOf(event: {
   return undefined;
 }
 
+// `text` with links that join a call replaced by the service's name.
+export const withoutCallLinks = (text: string) =>
+  text.replace(LINK, (link) => meetingFromUrl(link)?.service ?? link);
+
 /**
  * Where an event happens, in words: its location, with a link to a call read as the
  * service ("Zoom") instead of a raw URL. An event with only a call is at the call.
@@ -126,7 +130,7 @@ export function meetingOf(event: {
 export function placeOf(event: { url?: string; location?: string; notes?: string }) {
   const location = event.location?.trim();
   if (!location) return meetingOf(event)?.service;
-  return location.replace(LINK, (link) => meetingFromUrl(link)?.service ?? link);
+  return withoutCallLinks(location);
 }
 
 // How long before its start a call can be joined with one press.

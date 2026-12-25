@@ -60,12 +60,14 @@ interface Watcher {
 }
 
 class TestRemote implements Remote {
-  private online = true;
+  private isOnline = true;
   private holdUploads = false;
   private replyGate: Promise<void> | undefined;
   private openGate: (() => void) | undefined;
   private readonly waiters = new Set<() => void>();
   private readonly watchers = new Set<Watcher>();
+  // As a session does for its engine, from the client's connection state.
+  readonly connections = new Set<() => void>();
 
   constructor(
     private readonly network: Network,
@@ -74,8 +76,12 @@ class TestRemote implements Remote {
     network.remotes.add(this);
   }
 
+  // Every batch handed over, sent or not.
+  readonly handed: Parameters<Remote["upload"]>[1][] = [];
+
   async upload(device: string, ops: Parameters<Remote["upload"]>[1]) {
-    while (!this.online || this.holdUploads) {
+    this.handed.push(ops);
+    while (!this.isOnline || this.holdUploads) {
       await new Promise<void>((resolve) => this.waiters.add(resolve));
     }
     const records = await this.client.mutation(api.sync.upload, { device, ops });
@@ -102,8 +108,13 @@ class TestRemote implements Remote {
     this.client = client;
   }
 
+  online() {
+    return this.isOnline;
+  }
+
   setOnline(online: boolean) {
-    this.online = online;
+    this.isOnline = online;
+    for (const listener of this.connections) listener();
     if (online) this.release();
   }
 
@@ -131,7 +142,7 @@ class TestRemote implements Remote {
   }
 
   private async refreshOne(watcher: Watcher) {
-    if (!this.online) return;
+    if (!this.isOnline) return;
     let page: PullPage;
     try {
       page = await this.client.query(api.sync.pull, { after: watcher.after });
@@ -174,6 +185,8 @@ async function world() {
       const sqlite = openSqlite(path);
       const store = new LocalStore(sqlite.adapter, { now: clock.now });
       const engine = new SyncEngine(store, remote, { backoff: () => 0, maxAttempts: 2 });
+      remote.connections.clear();
+      remote.connections.add(() => engine.connected());
       return { sqlite, store, engine };
     };
     let current = boot();
@@ -503,11 +516,71 @@ describe("LocalStore", () => {
     expect(Number(patch?.data?.updated_at)).toBeGreaterThan(Number(put?.data?.updated_at));
   });
 
+  test("knows which uuids were deleted, here or on the server", () => {
+    const { adapter } = openSqlite(":memory:");
+    const store = new LocalStore(adapter);
+    const uuid = store.insert("tasks", newTask("Plan"));
+    expect(store.isDeleted("tasks", uuid)).toBe(false);
+    store.remove("tasks", uuid);
+    expect(store.isDeleted("tasks", uuid)).toBe(true);
+    expect(store.isDeleted("projects", uuid)).toBe(false);
+    // Still, once the delete is confirmed and has left the outbox.
+    const confirm = store.pending(10).map(({ id }) => id);
+    store.applyServer([{ table: "tasks", uuid, seq: 4, row: null }], { confirm });
+    expect(store.pendingCount()).toBe(0);
+    expect(store.isDeleted("tasks", uuid)).toBe(true);
+    // The server answers with `seq` 0 for a record it never had.
+    store.applyServer([{ table: "tasks", uuid: "never", seq: 0, row: null }]);
+    expect(store.isDeleted("tasks", "never")).toBe(false);
+  });
+
+  test("applied proposals survive a restart and are never uploaded", () => {
+    const { adapter } = openSqlite(":memory:");
+    new LocalStore(adapter).markProposalsApplied(["one", "two", "one"]);
+    const store = new LocalStore(adapter);
+    expect(["one", "two", "three"].map((id) => store.isProposalApplied(id))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(store.pendingCount()).toBe(0);
+  });
+
   test("null clears an optional field", () => {
     const store = new LocalStore(openSqlite(":memory:").adapter);
     const uuid = store.insert("tasks", { ...newTask("Plan"), notes: "draft" });
     store.update("tasks", uuid, { notes: null });
     expect(store.get("tasks", uuid)).not.toHaveProperty("notes");
+  });
+
+  test("a transaction is one write to everyone else, or none", () => {
+    const store = new LocalStore(openSqlite(":memory:").adapter);
+    const heard: unknown[] = [];
+    store.subscribe(({ tables, local }) => heard.push([[...tables].sort(), local]));
+    const failed = () =>
+      store.transaction(() => {
+        store.insert("tasks", newTask("Lost"));
+        store.markProposalsApplied(["one"]);
+        throw new Error("Boom");
+      });
+    expect(failed).toThrow("Boom");
+    expect([store.list("tasks"), store.pendingCount(), heard]).toEqual([[], 0, []]);
+    expect(store.isProposalApplied("one")).toBe(false);
+
+    const uuid = store.transaction(() => {
+      const made = store.insert("tasks", newTask("Kept"));
+      store.update("tasks", made, { title: "Kept too" });
+      store.insert("areas", { title: "Home", position: 0 });
+      store.markProposalsApplied(["one"]);
+      expect(heard).toEqual([]);
+      return made;
+    });
+    expect(store.get("tasks", uuid)?.title).toBe("Kept too");
+    expect(heard).toEqual([[["areas", "tasks"], true]]);
+    expect(store.isProposalApplied("one")).toBe(true);
+    // Writes on their own still tell.
+    store.remove("tasks", uuid);
+    expect(heard).toHaveLength(2);
   });
 
   test("editing or removing a missing record changes nothing", () => {
@@ -516,4 +589,182 @@ describe("LocalStore", () => {
     expect(store.remove("tasks", "missing")).toBe(false);
     expect(store.pendingCount()).toBe(0);
   });
+});
+
+test("habit pauses round-trip through Convex and SQLite on two devices", async () => {
+  const { signUp, device, settle } = await world();
+  const user = await signUp();
+  const mac = device("mac", user);
+  const phone = device("phone", user);
+  mac.start();
+  phone.start();
+  const dates = { start_date: "2026-10-21", end_date: "2026-11-03" };
+  const global = mac.store.insert("habit_pauses", { ...dates, label: "Trip" });
+  const individual = mac.store.insert("habit_pauses", { ...dates, habit_uuid: "read" });
+  await settle(mac, phone);
+  expect(phone.store.get("habit_pauses", global)).toMatchObject({ ...dates, label: "Trip" });
+  expect(phone.store.get("habit_pauses", global)?.habit_uuid).toBeUndefined();
+  expect(phone.store.get("habit_pauses", individual)).toMatchObject({
+    ...dates,
+    habit_uuid: "read",
+  });
+  phone.store.update("habit_pauses", global, { end_date: "2026-10-30", label: null });
+  phone.store.remove("habit_pauses", individual);
+  await settle(mac, phone);
+  expect(mac.store.get("habit_pauses", global)?.end_date).toBe("2026-10-30");
+  expect(mac.store.get("habit_pauses", global)?.label).toBeUndefined();
+  expect(mac.store.get("habit_pauses", individual)).toBeUndefined();
+});
+
+test("a meeting summary reaches the phone, changes there, and goes when it is removed", async () => {
+  const { signUp, device, settle } = await world();
+  const user = await signUp();
+  const mac = device("mac", user);
+  const phone = device("phone", user);
+  mac.start();
+  phone.start();
+  const uuid = mac.store.insert("meeting_notes", {
+    title: "Standup",
+    meeting_started_at: 1_793_205_060_000,
+    event_external_id: "standup@fixture",
+    template_name: "General",
+    markdown: "# Standup",
+  });
+  await settle(mac, phone);
+  expect(phone.store.get("meeting_notes", uuid)).toEqual(mac.store.get("meeting_notes", uuid));
+  mac.store.update("meeting_notes", uuid, { markdown: "# Standup, again" });
+  await settle(mac, phone);
+  expect(phone.store.get("meeting_notes", uuid)?.markdown).toBe("# Standup, again");
+  mac.store.remove("meeting_notes", uuid);
+  await settle(mac, phone);
+  expect(phone.store.list("meeting_notes")).toEqual([]);
+});
+
+test("unknown tables are skipped without losing the rest of a pull page or its cursor", () => {
+  const { adapter, db } = openSqlite(":memory:");
+  const store = new LocalStore(adapter);
+  const row = { ...newTask("Known"), created_at: 1, updated_at: 1 };
+  store.applyServer(
+    [
+      // @ts-expect-error A newer server has an additional table.
+      { table: "future_table", uuid: "unknown", seq: 1, row },
+      { table: "tasks", uuid: "known", seq: 2, row },
+      // @ts-expect-error The page may end with a tombstone for an unknown table.
+      { table: "future_table", uuid: "deleted", seq: 3, row: null },
+    ],
+    { seq: 3 },
+  );
+  expect(store.get("tasks", "known")?.title).toBe("Known");
+  expect(store.seq).toBe(3);
+  expect(store.query("SELECT tbl FROM _server")).toEqual([{ tbl: "tasks" }]);
+  db.close();
+});
+
+describe("a record removed before it was sent", () => {
+  const summary = (markdown: string) => ({
+    title: "Private standup",
+    meeting_started_at: 1_793_205_060_000,
+    markdown,
+  });
+
+  test("sends nothing that was in it", async () => {
+    const { signUp, device, settle, backend } = await world();
+    const user = await signUp();
+    const mac = device("mac", user);
+    mac.start();
+    await settle(mac);
+    mac.remote.setOnline(false);
+    const uuid = mac.store.insert("meeting_notes", summary("Private text"));
+    mac.store.update("meeting_notes", uuid, { markdown: "More private text" });
+    await Bun.sleep(5);
+    mac.store.remove("meeting_notes", uuid);
+    expect(mac.store.pending(10)).toMatchObject([{ op: "DELETE", uuid, data: null }]);
+    expect(mac.store.pendingCount()).toBe(1);
+
+    mac.remote.setOnline(true);
+    await settle(mac);
+    expect(mac.store.pendingCount()).toBe(0);
+    expect(mac.remote.handed.flat().map(({ op }) => op)).toEqual(["DELETE"]);
+    expect(JSON.stringify(mac.remote.handed)).not.toContain("rivate");
+    expect(await backend.run((ctx) => ctx.db.query("meeting_notes").collect())).toEqual([]);
+  });
+
+  test("is still deleted where it had been sent", async () => {
+    const { signUp, device, settle } = await world();
+    const user = await signUp();
+    const mac = device("mac", user);
+    const phone = device("phone", user);
+    mac.start();
+    phone.start();
+    const uuid = mac.store.insert("meeting_notes", summary("Sent"));
+    await settle(mac, phone);
+    expect(phone.store.list("meeting_notes")).toHaveLength(1);
+
+    mac.remote.setOnline(false);
+    mac.store.update("meeting_notes", uuid, { markdown: "Unsent change" });
+    mac.store.remove("meeting_notes", uuid);
+    mac.remote.setOnline(true);
+    await settle(mac, phone);
+    expect(phone.store.list("meeting_notes")).toEqual([]);
+    expect(JSON.stringify(mac.remote.handed)).not.toContain("Unsent change");
+  });
+
+  test("while its upload is under way is deleted after it", async () => {
+    const { signUp, device, settle } = await world();
+    const user = await signUp();
+    const mac = device("mac", user);
+    const phone = device("phone", user);
+    mac.start();
+    phone.start();
+    await settle(mac, phone);
+    mac.remote.holdReplies();
+    const uuid = mac.store.insert("meeting_notes", summary("On its way"));
+    await Bun.sleep(5);
+    mac.store.remove("meeting_notes", uuid);
+    mac.remote.releaseReplies();
+    await settle(mac, phone);
+    for (const each of [mac, phone]) {
+      expect(each.store.list("meeting_notes")).toEqual([]);
+      expect(each.store.pendingCount()).toBe(0);
+    }
+  });
+
+  test("can be one this device hasn't pulled", async () => {
+    const { signUp, device, settle } = await world();
+    const user = await signUp();
+    const mac = device("mac", user);
+    const phone = device("phone", user);
+    phone.start();
+    const uuid = phone.store.insert("meeting_notes", summary("From elsewhere"));
+    await settle(phone);
+    mac.store.setUser(user.userId);
+    expect(mac.store.remove("meeting_notes", uuid)).toBe(false);
+    expect(mac.store.removeUnseen("meeting_notes", uuid)).toBe(true);
+    expect(mac.store.removeUnseen("meeting_notes", uuid)).toBe(false);
+    mac.start();
+    await settle(mac, phone);
+    expect(phone.store.list("meeting_notes")).toEqual([]);
+    expect(mac.store.list("meeting_notes")).toEqual([]);
+  });
+});
+
+test("a summary the server would refuse is never saved", async () => {
+  const { signUp, device } = await world();
+  const { store } = device("mac", await signUp());
+  const good = { title: "Standup", meeting_started_at: 1, markdown: "Fine" };
+  const uuid = store.insert("meeting_notes", good);
+  for (const bad of [
+    { markdown: "a".repeat(32 * 1024 + 1) },
+    { markdown: "https://example.com/doc" },
+    { title: "語".repeat(342) },
+    { template_name: "[a](b)" },
+    { event_external_id: "zoommtg://zoom.us/join" },
+    { event_occurrence_date: "2026-02-30" },
+    { meeting_started_at: Number.NaN },
+  ]) {
+    expect(() => store.insert("meeting_notes", { ...good, ...bad })).toThrow(RangeError);
+    expect(() => store.update("meeting_notes", uuid, bad)).toThrow(RangeError);
+  }
+  expect(store.list("meeting_notes")).toMatchObject([good]);
+  expect(store.pendingCount()).toBe(1);
 });

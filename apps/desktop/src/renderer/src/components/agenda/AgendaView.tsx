@@ -46,7 +46,7 @@ import { Checkbox } from "../ui";
  * the end adds days. Click selects (an event opens its popover); ↑ and ↓ walk the list.
  */
 export function AgendaView() {
-  const { days, events, eventsCurrent, data, gridToday, today, zone } = useApp();
+  const { days, events, eventsCurrent, data, gridToday, habitToday, zone } = useApp();
   const now = useNow();
   const flashDay = useUi((state) => state.flashDay);
   const jumps = useUi((state) => state.jumps);
@@ -62,11 +62,13 @@ export function AgendaView() {
         projects: data.projects,
         habits: data.habits,
         entries: data.entries,
+        pauses: data.pauses,
+        weekStart: data.weekStart,
         gridToday,
-        today,
+        today: habitToday,
         zone,
       }).filter((day) => day.day === gridToday || !isEmptyDay(day)),
-    [days, events, data, gridToday, today, zone],
+    [days, events, data, gridToday, habitToday, zone],
   );
 
   // A jump (T, the mini month, the arrows) starts the list again from its first day, also
@@ -527,14 +529,14 @@ function TaskLine({ task, day }: { task: Task; day: DayKey }) {
   );
 }
 
-// Today's habits as one line of chips; a click logs one.
+// Today's habits as one line of chips; a click logs one to the habit day.
 function Habits({ day }: { day: AgendaDay }) {
-  const { data, mode } = useApp();
+  const { data, mode, habitToday } = useApp();
   const actions = useActions();
   return (
     <div className="flex flex-wrap gap-1 py-1 pl-20" data-agenda-habits>
       {day.habits.map((habit) => {
-        const state = habitDay(habit, data.entries, day.day);
+        const state = habitDay(data.logFor(habit), habitToday);
         const colors = habitColors(hueFor(habit), mode);
         return (
           <button
@@ -542,7 +544,7 @@ function Habits({ day }: { day: AgendaDay }) {
             key={habit.uuid}
             aria-pressed={state.done}
             onClick={(event) =>
-              void actions.logHabit(habit.uuid, day.day, event.altKey ? state.less : state.next)
+              void actions.logHabit(habit.uuid, habitToday, event.altKey ? state.less : state.next)
             }
             className={`flex h-6 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 text-small font-medium ${
               state.done ? "" : "bg-hover text-ink-2"

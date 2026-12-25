@@ -18,7 +18,7 @@ import { dayNumber, formatMonthYear } from "../lib/time";
 
 /*
  * Things' When choices, laid out for touch: Today, This Evening, Tomorrow, a month
- * grid, Anytime and Someday. Also used for deadlines, with only the grid.
+ * grid, Anytime and Someday. Also used for deadlines and pause dates, with only the grid.
  */
 interface WhenPickerProps {
   when?: Task["when"];
@@ -26,9 +26,19 @@ interface WhenPickerProps {
   onChoose: (when: Task["when"] | "deadline", day?: DayKey) => void;
   // Deadline mode: just the calendar, and a way to clear.
   deadline?: boolean;
+  // With `deadline`, for a date that must be set: no way to clear it.
+  required?: boolean;
+  isDisabled?: (day: DayKey) => boolean;
 }
 
-export function WhenPicker({ when, date, onChoose, deadline }: WhenPickerProps) {
+export function WhenPicker({
+  when,
+  date,
+  onChoose,
+  deadline,
+  required,
+  isDisabled,
+}: WhenPickerProps) {
   const { today } = useApp();
   const colors = useColors();
   const [month, setMonth] = useState(startOfMonth(date ?? today));
@@ -106,13 +116,16 @@ export function WhenPicker({ when, date, onChoose, deadline }: WhenPickerProps) 
             const inMonth = day.slice(0, 7) === month.slice(0, 7);
             const isToday = day === today;
             const chosen = day === date;
+            const disabled = isDisabled?.(day) ?? false;
             return (
               <Pressable
                 key={day}
                 accessibilityRole="button"
                 accessibilityLabel={day}
+                accessibilityState={{ selected: chosen, disabled }}
+                disabled={disabled}
                 onPress={() => choose("date", day)}
-                className="h-10 items-center justify-center"
+                className={`h-10 items-center justify-center ${disabled ? "opacity-40" : ""}`}
                 style={{ width: `${100 / 7}%` }}
               >
                 <View
@@ -161,7 +174,7 @@ export function WhenPicker({ when, date, onChoose, deadline }: WhenPickerProps) 
           />
         </View>
       )}
-      {deadline && date && (
+      {deadline && date && !required && (
         <View className="border-t border-grid px-3 py-2">
           <Pressable
             accessibilityRole="button"

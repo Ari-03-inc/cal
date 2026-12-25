@@ -1,28 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <title>Cal</title>
-  <!-- Source of assets/icon.png (1024px, rendered with resvg); iOS rounds the corners. -->
+  <!-- Full-bleed source of icon.png (iOS applies the squircle mask). -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F59E0B"/>
-      <stop offset="1" stop-color="#D97706"/>
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#d97706"/>
     </linearGradient>
-    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#FFF7EB"/>
-    </linearGradient>
-    <clipPath id="sheet"><rect x="212" y="250" width="600" height="560" rx="112"/></clipPath>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#7C2D12" flood-opacity="0.28"/>
-    </filter>
   </defs>
-  <rect width="1024" height="1024" fill="url(#bg)"/>
-  <g filter="url(#shadow)">
-    <rect x="212" y="250" width="600" height="560" rx="112" fill="url(#page)"/>
-  </g>
-  <g clip-path="url(#sheet)">
-    <rect x="212" y="250" width="600" height="150" fill="#1F2937"/>
-  </g>
-  <rect x="352" y="206" width="48" height="112" rx="24" fill="#FFFFFF"/>
-  <rect x="624" y="206" width="48" height="112" rx="24" fill="#FFFFFF"/>
-  <path d="M 384 600 L 472 688 L 652 508" fill="none" stroke="#D97706" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="256" height="256" fill="#b45309"/>
+  <rect x="0" y="-46" width="256" height="286" rx="40" fill="url(#bg)"/>
+  <rect width="256" height="60" fill="#18181b"/>
+  <rect x="72" y="18" width="18" height="26" rx="9" fill="#f59e0b"/>
+  <rect x="166" y="18" width="18" height="26" rx="9" fill="#f59e0b"/>
+  <text x="128" y="198" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="130" font-weight="600" letter-spacing="-4" fill="#ffffff">31</text>
+  <rect x="4" y="4" width="248" height="248" rx="52" fill="none" stroke="rgba(24,24,27,0.36)" stroke-width="8"/>
 </svg>

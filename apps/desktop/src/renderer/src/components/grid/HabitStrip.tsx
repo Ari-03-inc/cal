@@ -1,12 +1,11 @@
-import { useActions, useCal } from "@cal/app-core";
+import { useCal } from "@cal/app-core";
 import {
   type DayKey,
-  type DayStatus,
   dayStatuses,
   type Habit,
-  type HabitEntry,
+  type HabitLog,
   habitDay,
-  quotaCount,
+  quotaProgress,
   startOfMonth,
   startOfWeek,
 } from "@cal/domain";
@@ -15,7 +14,8 @@ import { Plus } from "lucide-react";
 import { useApp } from "../../lib/app";
 import { hueFor } from "../../lib/data";
 import { activeHabits } from "../../lib/habits";
-import { HabitRing, QuotaPips, RingStroke } from "../habitRing";
+import { HabitRing, InitialRing, QuotaPips } from "../habitRing";
+import { pauseTooltip, useHabitControls } from "../PauseHabits";
 import { ringLabels } from "./habitLabels";
 
 /*
@@ -35,33 +35,40 @@ export function HabitStrip({
   days: readonly DayKey[];
   columnWidth: number;
 }) {
-  const { data, today, mode } = useApp();
-  const actions = useActions();
+  const { data, today: calendarToday, habitToday: today, mode } = useApp();
+  const { controls, contextMenu } = useHabitControls();
   const habits = activeHabits(data.habits).filter((habit) => habit.display === "strip");
   const compact = columnWidth < 60 * habits.length + 16;
-  const anchor = days.includes(today) ? today : days[0];
+  const anchor = days.includes(calendarToday) ? calendarToday : days[0];
 
-  const statuses = habits.map((habit) => dayStatuses(habit, data.entries, days[0] ?? today, today));
+  const logs = habits.map(data.logFor);
+  const statuses = logs.map((log) => dayStatuses(log, days[0] ?? today, today));
   const letters = ringLabels(habits.map((habit) => habit.title));
 
   return (
     <div className="flex min-w-0 flex-1">
       {days.map((day) => (
         <div key={day} className="flex min-w-0 flex-1 flex-wrap gap-1 px-2 py-1">
-          {habits.map((habit, index) => {
-            const { value, done, fraction, segments, next, less } = habitDay(
-              habit,
-              data.entries,
+          {logs.map((log, index) => {
+            const { habit } = log;
+            const { value, done, fraction, segments, pause, onClick, onContextMenu } = controls(
+              log,
               day,
             );
-            const status = day > today ? "future" : (statuses[index]?.get(day) ?? "open");
+            const status = pause
+              ? "paused"
+              : day > today
+                ? "future"
+                : (statuses[index]?.get(day) ?? "open");
             const colors = habitColors(hueFor(habit), mode);
-            const title = tooltip(habit, day, data.entries, today);
+            const hover = day <= today ? "hover:bg-hover" : "";
+            const quota = quotaProgress(log, day);
+            const title = pause
+              ? pauseTooltip(habit, pause, day <= today)
+              : tooltip(log, day, today, quota);
             // Today's chip shows a weekly quota as dots, one per time owed.
             const weekly = habit.schedule === "quota" && habit.quota_period !== "month";
-            const pips = weekly && day === today ? (habit.quota_count ?? 1) : 0;
-            const log = (event: { altKey: boolean }) =>
-              void actions.logHabit(habit.uuid, day, event.altKey ? less : next);
+            const pips = weekly && !pause && day === today ? (quota?.target ?? 0) : 0;
             if (compact) {
               return (
                 <button
@@ -71,9 +78,10 @@ export function HabitStrip({
                   // The ring only has room for an initial; the name is the habit's.
                   aria-label={title}
                   aria-pressed={done}
-                  disabled={day > today}
-                  onClick={log}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full enabled:hover:bg-hover"
+                  aria-disabled={day > today || undefined}
+                  onClick={onClick}
+                  onContextMenu={onContextMenu}
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${hover}`}
                 >
                   <InitialRing
                     letter={letters[index] ?? ""}
@@ -91,10 +99,11 @@ export function HabitStrip({
                 key={habit.uuid}
                 title={title}
                 aria-pressed={done}
-                disabled={day > today}
-                onClick={log}
+                aria-disabled={day > today || undefined}
+                onClick={onClick}
+                onContextMenu={onContextMenu}
                 className={`flex h-5 shrink-0 items-center gap-1 rounded-full pr-2 pl-1 text-caption font-medium tnum ${
-                  done ? "" : "bg-hover text-ink-2"
+                  done ? "" : pause ? `text-ink-3 ${hover}` : "bg-hover text-ink-2"
                 }`}
                 style={done ? { background: colors.fill, color: colors.label } : undefined}
               >
@@ -106,11 +115,7 @@ export function HabitStrip({
                 />
                 <span className="truncate">{label(habit, value, done)}</span>
                 {pips > 0 && (
-                  <QuotaPips
-                    count={quotaCount(habit, data.entries, day) ?? 0}
-                    total={pips}
-                    color={colors.ring}
-                  />
+                  <QuotaPips count={quota?.count ?? 0} total={pips} color={colors.ring} />
                 )}
               </button>
             );
@@ -118,6 +123,7 @@ export function HabitStrip({
           {day === anchor && <AddHabit pill={habits.length === 0 && columnWidth >= 112} />}
         </div>
       ))}
+      {contextMenu}
     </div>
   );
 }
@@ -163,71 +169,23 @@ const label = (habit: Habit, value: number, done: boolean) =>
     : habit.title;
 
 // A chip's hover text: "Read · 15/20 min", "Gym · 2/5 this week", or both parts.
-function tooltip(habit: Habit, day: DayKey, entries: readonly HabitEntry[], today: DayKey) {
+function tooltip(
+  log: HabitLog,
+  day: DayKey,
+  today: DayKey,
+  quota: ReturnType<typeof quotaProgress>,
+) {
+  const { habit } = log;
   const parts = [habit.title];
   if (habit.kind === "measure") {
-    const { value, target } = habitDay(habit, entries, day);
+    const { value, target } = habitDay(log, day);
     parts.push(`${value}/${target}${habit.unit ? ` ${habit.unit}` : ""}`);
   }
-  const count = quotaCount(habit, entries, day);
-  if (count !== undefined) {
+  if (quota) {
     const month = habit.quota_period === "month";
-    const start = month ? startOfMonth : startOfWeek;
+    const start = (date: DayKey) => (month ? startOfMonth(date) : startOfWeek(date, log.weekStart));
     const which = start(day) === start(today) ? "this" : "that";
-    parts.push(`${count}/${habit.quota_count ?? 1} ${which} ${month ? "month" : "week"}`);
+    parts.push(`${quota.count}/${quota.target} ${which} ${month ? "month" : "week"}`);
   }
   return parts.join(" · ");
-}
-
-/**
- * A compact ring: 16px with the habit's letter inside, always in the habit's hue. Done
- * fills it (white letter); a habit part-way shows its arc (or its lit arcs, for a
- * times-a-day habit) over a pale track; today's open ring is solid; days covered by a
- * quota (dashed), missed or not yet due get the pale track and a lighter letter, the
- * same states the 12px ring draws.
- */
-function InitialRing({
-  letter,
-  fraction,
-  segments,
-  status,
-  colors,
-}: {
-  letter: string;
-  fraction: number;
-  segments: number;
-  status: DayStatus | "future";
-  colors: ReturnType<typeof habitColors>;
-}) {
-  const text = "relative text-[9px] leading-none font-semibold";
-  if (fraction >= 1) {
-    return (
-      <span
-        className="flex h-4 w-4 items-center justify-center rounded-full text-white"
-        style={{ background: colors.badge }}
-      >
-        <span className={text}>{letter}</span>
-      </span>
-    );
-  }
-  const quiet = status === "covered" || status === "future" || status === "missed";
-  return (
-    <span
-      className="relative flex h-4 w-4 items-center justify-center"
-      style={{ color: quiet ? colors.initial : colors.label }}
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="absolute inset-0">
-        <RingStroke
-          size={16}
-          r={7.25}
-          fraction={fraction}
-          segments={segments}
-          lit={colors.ring}
-          unlit={quiet || fraction > 0 ? colors.track : colors.ring}
-          dashed={status === "covered"}
-        />
-      </svg>
-      <span className={text}>{letter}</span>
-    </span>
-  );
 }

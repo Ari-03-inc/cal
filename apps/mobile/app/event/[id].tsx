@@ -16,6 +16,8 @@ export default function EventRoute() {
     url?: string;
     calendar?: string;
     color?: string;
+    externalId?: string;
+    occurrenceDate?: string;
   }>();
   if (params.event) return <EventSheet {...unpackEvent(params.event)} />;
   return (
@@ -29,6 +31,8 @@ export default function EventRoute() {
       url={params.url || undefined}
       calendar={params.calendar ?? ""}
       color={params.color || "#888888"}
+      externalId={params.externalId || undefined}
+      occurrenceDate={params.occurrenceDate || undefined}
     />
   );
 }

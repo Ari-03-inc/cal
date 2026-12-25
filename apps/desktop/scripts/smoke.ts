@@ -176,6 +176,33 @@ await habit.click();
 await page.waitForTimeout(200);
 check("habit chip toggles", (await habit.getAttribute("aria-pressed")) === "true");
 
+// Future chips disallow logging but still accept a right-click to plan a skip.
+const meditate = page.locator("button[title^='Meditate']");
+const tomorrow = meditate.nth(3);
+await tomorrow.click({ force: true });
+await tomorrow.click({ button: "right", force: true });
+const skipDay = page.getByRole("menuitem", { name: "Skip This Day" });
+check(
+  "future habit chips open the menu without logging",
+  (await tomorrow.getAttribute("aria-pressed")) === "false" && (await skipDay.isVisible()),
+);
+await page.keyboard.press("Escape");
+
+const yesterday = meditate.nth(1);
+await yesterday.click({ button: "right" });
+await skipDay.click();
+await page.locator("button[title^='Meditate · Skipped']").waitFor();
+await yesterday.click();
+await page.waitForTimeout(200);
+check(
+  "logging a past skip does not offer to resume today",
+  (await yesterday.getAttribute("aria-pressed")) === "true" &&
+    !(await page
+      .locator("[data-toast]")
+      .getByText(/^(Resume|Undo Skip)$/)
+      .isVisible()),
+);
+
 // 10b. the sidebar's Habits: a row toggles today, as today's chip does; right-click archives
 const readRow = page.locator("[data-habit-list] li", { hasText: "Read" }).locator("button");
 await readRow.click();
@@ -202,6 +229,209 @@ check(
   "the strip's dashed + is in today's column",
   (await page.locator("[data-add-habit]").count()) === 1,
 );
+
+// 10b2. Yesterday's open habits (Read, part-way) and the overview's heatmap.
+const openYesterday = page.locator("[data-yesterday]");
+await openYesterday.click();
+await page.keyboard.press("Meta+k");
+await page.waitForTimeout(200);
+const leaked = (await page.getByRole("dialog").count()) !== 1;
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+check(
+  "yesterday's popover keeps ⌘K to itself; Escape closes it and returns focus to its row",
+  !leaked &&
+    (await page.getByRole("dialog").count()) === 0 &&
+    (await openYesterday.evaluate((el) => el === document.activeElement)),
+);
+await openYesterday.click();
+await page.getByRole("button", { name: "Skip Read yesterday" }).click();
+await openYesterday.waitFor({ state: "detached" });
+await page.keyboard.press("Meta+z");
+await openYesterday.waitFor();
+await openYesterday.click();
+await page.getByRole("button", { name: "Log Read for yesterday" }).click();
+await openYesterday.waitFor({ state: "detached" });
+await page.keyboard.press("Meta+z");
+await openYesterday.waitFor();
+check("skipping or logging the last habit from yesterday drops the row; undo restores it", true);
+
+await page.getByRole("button", { name: "Habits", exact: true }).click();
+const overview = page.getByRole("dialog", { name: "Habits Overview" });
+await overview.locator("[data-ledger-habit='Meditate']").click();
+const cell = overview.locator("[data-day='2026-10-21']");
+const missedBefore = await cell.getAttribute("data-level");
+await cell.click();
+await overview.locator("[data-day='2026-10-21'][data-level='done']").waitFor();
+await page.keyboard.press("Meta+z");
+await overview.locator("[data-day='2026-10-21'][data-level='missed']").waitFor();
+check("a heatmap cell logs its day and ⌘Z takes it back", missedBefore === "missed");
+await cell.click({ button: "right" });
+await skipDay.click();
+await overview.locator("[data-day='2026-10-21'][data-level='paused']").waitFor();
+await page.keyboard.press("Meta+z");
+await overview.locator("[data-day='2026-10-21'][data-level='missed']").waitFor();
+await cell.focus();
+await page.keyboard.press("ArrowRight");
+check(
+  "arrow keys walk the heatmap by week",
+  await overview.locator("[data-day='2026-10-28']").evaluate((el) => document.activeElement === el),
+);
+await overview.locator("[data-day='2026-10-20']").click({ button: "right" });
+check(
+  "a day over a week back offers no skip or pause",
+  (await page.getByRole("menuitem").allTextContents()).join() === "Edit…,Archive",
+);
+const viewBefore = await page.locator("[data-column]").count();
+await page.keyboard.press("m");
+await page.keyboard.press("Shift+Tab");
+await page.keyboard.press("Tab");
+check(
+  "the habit menu keeps letters and Tab to itself",
+  (await page.locator("[data-column]").count()) === viewBefore &&
+    (await page.getByRole("menu").evaluate((el) => el.contains(document.activeElement))),
+);
+await page.keyboard.press("Escape");
+await page.keyboard.press("Shift+Tab");
+const wrappedBack = await overview
+  .locator("[data-day='2026-10-28']")
+  .evaluate((el) => document.activeElement === el);
+await page.keyboard.press("Tab");
+check(
+  "Tab and ⇧Tab wrap inside Habits Overview",
+  wrappedBack &&
+    (await overview
+      .getByRole("radio")
+      .first()
+      .evaluate((el) => document.activeElement === el)),
+);
+// The smallest window at the largest interface size: the year scrolls to this week, and
+// the ledger's days stay in line.
+await overview.getByRole("radio", { name: "21" }).click();
+await page.evaluate(() => window.calTest?.seed({ device: { uiScale: 150 } }));
+await app.evaluate(({ BrowserWindow }) =>
+  BrowserWindow.getAllWindows()[0]?.setContentSize(760, 700),
+);
+await page.waitForTimeout(300);
+const narrow = await overview.evaluate((dialog) => {
+  const edge = (element?: Element | null) => element?.getBoundingClientRect();
+  const panel = edge(dialog);
+  const current = edge(dialog.querySelector("[data-day='2026-10-28']"));
+  const ledger = dialog.querySelector("[data-ledger]");
+  const header = ledger?.querySelectorAll("[aria-hidden] > span.w-5");
+  const row = ledger?.querySelector("[data-ledger-habit]")?.parentElement;
+  const cells = row?.querySelectorAll(":scope > button[title]");
+  return {
+    seen: !!panel && !!current && current.left >= panel.left && current.right <= panel.right,
+    offsets: [...(header ?? [])].map(
+      (day, at) => (edge(day)?.left ?? 0) - (edge(cells?.[at])?.left ?? 0),
+    ),
+  };
+});
+check(
+  "a narrow overview shows this week and keeps the ledger's days in line",
+  narrow.seen && narrow.offsets.length === 21 && narrow.offsets.every((x) => Math.abs(x) < 1),
+);
+await app.evaluate(({ BrowserWindow }) =>
+  BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900),
+);
+await page.evaluate(() => window.calTest?.seed({ device: { uiScale: 100 } }));
+await page.waitForTimeout(300);
+await page.keyboard.press("Escape");
+check(
+  "Escape closes Habits Overview and returns focus to its heading",
+  (await overview.count()) === 0 &&
+    (await page
+      .locator("button[title='Habits Overview']")
+      .evaluate((el) => document.activeElement === el)),
+);
+await page.locator("button[title='Habits Overview']").click();
+await overview.waitFor();
+await page.mouse.click(700, 60);
+check(
+  "a click outside closes Habits Overview and returns focus to its heading",
+  (await overview.count()) === 0 &&
+    (await page
+      .locator("button[title='Habits Overview']")
+      .evaluate((el) => document.activeElement === el)),
+);
+
+// 10c. Plan a pause from a specific chip and edit it without restarting it today.
+await page.locator("[data-add-habit]").click();
+const newHabit = page.getByRole("dialog", { name: "New Habit" });
+await newHabit.getByLabel("Title").fill("Stretch");
+await newHabit.getByRole("radio", { name: "Times a day" }).click();
+await newHabit.getByRole("textbox", { name: "Times a day" }).fill("3");
+await page.keyboard.press("Enter");
+const stretch = page.locator("[data-habit-list] li", { hasText: "Stretch" }).locator("button");
+await stretch.click({ button: "right" });
+await page.getByRole("menuitem", { name: "Skip Today" }).click();
+await stretch.locator("text=Skipped").waitFor();
+const pauseDialog = page.getByRole("dialog", { name: "Pause Habits" });
+await page.getByRole("button", { name: "Pause Habits…" }).click();
+check(
+  "skips stay out of existing pauses",
+  !(await pauseDialog.getByText("Existing pauses").count()),
+);
+await page.keyboard.press("Escape");
+await stretch.click();
+const undoSkip = page.locator("[data-toast]").getByRole("button", { name: "Undo Skip" });
+await undoSkip.waitFor();
+check(
+  "one click on a skipped ring logs one of three",
+  (await stretch.locator("circle").count()) === 2,
+);
+await undoSkip.click();
+await stretch.getByText("Skipped").waitFor({ state: "hidden" });
+await page.locator("button[title^='Stretch']").nth(1).click({ button: "right" });
+await page.getByRole("menuitem", { name: "Pause…", exact: true }).click();
+check(
+  "yesterday's chip defaults to a custom week",
+  (await pauseDialog.getByLabel("From").inputValue()) === "2026-10-27" &&
+    (await pauseDialog.getByLabel("Until").inputValue()) === "2026-11-02",
+);
+const chooseStretch = pauseDialog.getByRole("checkbox", { name: "Stretch" });
+await chooseStretch.press("Space");
+check(
+  "Choose explains an empty selection",
+  await pauseDialog.getByText("Choose at least one habit.").isVisible(),
+);
+await chooseStretch.press("Space");
+await chooseStretch.press("Meta+Enter");
+await stretch.getByText(/until/).waitFor();
+await page.getByRole("button", { name: "Pause Habits…" }).click();
+await page.keyboard.press("Tab");
+check(
+  "scope comes before existing pauses",
+  await pauseDialog
+    .getByRole("radio", { name: "All habits" })
+    .evaluate((el) => document.activeElement === el),
+);
+await pauseDialog.getByRole("button", { name: "Edit…" }).press("Enter");
+const editPause = page.getByRole("dialog", { name: "Edit Pause" });
+await editPause.getByRole("button", { name: "Away" }).click();
+await page.keyboard.press("Enter");
+await page.locator("[data-habit-list] button[title*='Away']").waitFor();
+await stretch.click({ button: "right" });
+await page.getByRole("menuitem", { name: "Edit Pause…" }).click();
+check(
+  "Enter saves a reason without changing the original start or offering presets",
+  (await editPause.getByLabel("From").inputValue()) === "2026-10-27" &&
+    (await editPause.getByRole("radiogroup", { name: "Duration" }).count()) === 0,
+);
+await page.keyboard.press("Escape");
+await stretch.click();
+await page.locator("[data-toast]").getByRole("button", { name: "Resume" }).waitFor();
+check(
+  "paused ring still shows partial progress after two clicks",
+  (await stretch.locator("circle").count()) === 2,
+);
+await stretch.click();
+await stretch.and(page.locator("[aria-pressed=true]")).waitFor();
+await stretch.click({ button: "right" });
+await page.getByRole("menuitem", { name: "Archive" }).click();
+await stretch.waitFor({ state: "hidden" });
+check("a paused habit can be archived", (await stretch.count()) === 0);
 
 // 11. Quick entry creates a task with a block
 before = await blocks();
@@ -1406,6 +1636,59 @@ check(
   (await page.locator("[data-grid-body]").textContent())?.includes("https://") === false,
 );
 
+// Recording: ⇧⌘J sets one up for the call ⌘J would join, and the pill and menu bar run it.
+const deskRecord = () => app.evaluate(() => globalThis.calDesk?.record);
+const pill = page.locator("[data-recording-pill]");
+await page.keyboard.press("Meta+Shift+j");
+await page.waitForTimeout(300);
+check(
+  "⇧⌘J sets up a recording of the next call",
+  (await page.locator("[data-record-setup] input").first().inputValue()) === "Office hours" &&
+    (await page.locator("[data-record-setup] :checked").first().isVisible()),
+);
+const joinedBefore = (await openedCalls()).length;
+await page.click("[data-record-setup] button:text-is('Join & Record')");
+await page.waitForTimeout(1300);
+check(
+  "Join & Record joins the call and records it",
+  (await openedCalls()).length === joinedBefore + 1 &&
+    ZOOM_CALL.test((await openedCalls()).at(-1) ?? "") &&
+    (await pill.getAttribute("data-recording-pill")) === "recording",
+);
+check("the menu bar counts the recording", /^● 00:0\d$/.test((await deskRecord())?.title ?? ""));
+check(
+  "its menu starts with the recording's controls",
+  (await deskRecord())?.items.slice(0, 5).join() ===
+    "Office hours,Pause Recording,Mute My Recording,Stop Recording,Show Recording Window",
+);
+await pill.getByRole("button", { name: "Pause recording" }).click();
+await page.waitForTimeout(300);
+check(
+  "Pause shows in the pill and the menu bar",
+  (await pill.getAttribute("data-recording-pill")) === "paused" &&
+    /^❙❙ 00:0\d$/.test((await deskRecord())?.title ?? ""),
+);
+await pill.getByRole("button", { name: "Stop recording" }).click();
+await page.waitForTimeout(400);
+check(
+  "Stop saves the recording beside this morning's",
+  (await pill.count()) === 0 &&
+    (await page.evaluate(async () =>
+      (
+        await window.cal.meetings.listMeetings()
+      )
+        .map((each) => `${each.title} ${each.status}`)
+        .join(),
+    )) === "Office hours recorded,Standup recorded",
+);
+check(
+  "transcripts can be searched",
+  (await page.evaluate(
+    async () => (await window.cal.meetings.searchTranscripts('"pull request')).length,
+  )) === 2,
+);
+await page.click("[data-toast] button[aria-label='Dismiss']");
+
 // The agenda (A): its rows, ↑/↓, Join, a checked to-do, growing on scroll.
 await page.keyboard.press("a");
 await page.waitForTimeout(300);
@@ -1538,7 +1821,9 @@ check(
 );
 check(
   "its menu offers the call first",
-  desk?.items[0] === "Join Office hours (Zoom)" && desk.items.includes("Quick Entry…"),
+  desk?.items[0] === "Join Office hours (Zoom)" &&
+    desk.items[1] === "Join & Transcribe" &&
+    desk.items.includes("Quick Entry…"),
 );
 await page.keyboard.press("1");
 await app.evaluate(({ BrowserWindow }) =>

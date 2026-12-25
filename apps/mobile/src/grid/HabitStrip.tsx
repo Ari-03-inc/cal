@@ -1,12 +1,5 @@
 import { useActions } from "@cal/app-core";
-import {
-  type DayKey,
-  dayStatuses,
-  type Habit,
-  type HabitEntry,
-  habitDay,
-  quotaCount,
-} from "@cal/domain";
+import { type DayKey, dayStatuses, type HabitLog, habitDay, quotaProgress } from "@cal/domain";
 import { habitColors } from "@cal/theme";
 import { Pressable, Text, View } from "react-native";
 import { useApp } from "../lib/app";
@@ -28,7 +21,7 @@ export function HabitStrip({
   days: readonly DayKey[];
   columnWidth: number;
 }) {
-  const { data, today, mode } = useApp();
+  const { data, habitToday: today, mode } = useApp();
   const actions = useActions();
   const habits = data.habits.filter(
     (habit) => habit.display === "strip" && habit.archived_at === undefined,
@@ -36,7 +29,8 @@ export function HabitStrip({
   if (habits.length === 0) return null;
   const compact = columnWidth < 72 * habits.length + 16;
   // Three 24pt rings with 4pt gaps fit a week column on a 13" iPad (about 82pt).
-  const statuses = habits.map((habit) => dayStatuses(habit, data.entries, days[0] ?? today, today));
+  const logs = habits.map(data.logFor);
+  const statuses = logs.map((log) => dayStatuses(log, days[0] ?? today, today));
 
   return (
     <View className="flex-row">
@@ -47,13 +41,15 @@ export function HabitStrip({
             compact ? "gap-1 px-1" : "gap-1.5 px-3"
           }`}
         >
-          {habits.map((habit, index) => {
-            const { value, done, fraction, segments, next, less } = habitDay(
-              habit,
-              data.entries,
-              day,
-            );
-            const status = day > today ? "future" : (statuses[index]?.get(day) ?? "open");
+          {logs.map((log, index) => {
+            const { habit } = log;
+            const { value, done, fraction, segments, next, less } = habitDay(log, day);
+            const status =
+              day > today
+                ? !done && log.isPaused(day)
+                  ? "paused"
+                  : "future"
+                : (statuses[index]?.get(day) ?? "open");
             const colors = habitColors(hueFor(habit), mode);
             return (
               <Pressable
@@ -83,7 +79,7 @@ export function HabitStrip({
                     className={`text-small font-medium ${done ? "" : "text-ink-2"}`}
                     style={[done && { color: colors.label }, { fontVariant: ["tabular-nums"] }]}
                   >
-                    {label(habit, day, value, done, data.entries, today)}
+                    {label(log, day, value, done, today)}
                   </Text>
                 )}
               </Pressable>
@@ -96,17 +92,11 @@ export function HabitStrip({
 }
 
 // "Gym", "Read 15/20", or "Gym 2/3 this week" for a weekly quota (on today's chip only).
-export function label(
-  habit: Habit,
-  day: DayKey,
-  value: number,
-  done: boolean,
-  entries: readonly HabitEntry[],
-  today: DayKey,
-) {
+export function label(log: HabitLog, day: DayKey, value: number, done: boolean, today: DayKey) {
+  const { habit } = log;
   if (habit.kind === "measure" && !done && value > 0)
     return `${habit.title} ${value}/${habit.target ?? 1}`;
-  if (habit.schedule === "quota" && habit.quota_period !== "month" && day === today)
-    return `${habit.title} ${quotaCount(habit, entries, day)}/${habit.quota_count ?? 1} this week`;
+  const quota = day === today && habit.quota_period !== "month" && quotaProgress(log, day);
+  if (quota) return `${habit.title} ${quota.count}/${quota.target} this week`;
   return habit.title;
 }

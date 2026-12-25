@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { storeSource } from "@cal/app-core";
+import { type ApplicableProposal, type ProposalOptions, storeSource } from "@cal/app-core";
 import { FIXTURE_NOW, FixtureCalendar, seedFixture } from "@cal/fixtures";
+import { createMcpServer } from "@cal/mcp-server";
 import { LocalStore, Session } from "@cal/sync";
 import {
   app,
@@ -25,19 +26,49 @@ import {
   type CalendarCall,
   type CalendarTarget,
   channels,
-  type DataCall,
   type DeskPrefs,
   type MenuKeys,
   type RevealTarget,
   type Theme,
 } from "../shared/api";
+import type { McpState } from "../shared/mcp";
 import { menuAccelerator } from "./accelerator";
-import { createDesktopAuth, SCHEME } from "./auth";
+import { createAiService } from "./ai";
+import { chatGptOAuthAllowed } from "./ai/chatgptAuth";
+import { claudeAgentAllowed, createClaudeAgent } from "./ai/claudeAgent";
+import { fixtureCrypto, keychainCrypto } from "./ai/crypto";
+import { registerAiIpc } from "./ai/ipc";
+import { createAiStore } from "./ai/store";
+import { createVault } from "./ai/vault";
+import { createDesktopAuth } from "./auth";
+import { CalAudio } from "./calaudio";
 import { Calkit } from "./calkit";
 import { createCapture } from "./capture";
+import { dataHandler } from "./data";
 import { openDatabase } from "./db";
 import { createDesk } from "./desk";
+import { createLocalMcp } from "./mcp";
+import { watchAccount } from "./mcp/account";
+import { createLocalBackend } from "./mcp/backend";
+import { type BusySlots, createBusySlots } from "./mcp/busySlots";
+import { createFixtureGrants, createFixtureMcp } from "./mcp/fixture";
+import { oauthGrants } from "./mcp/grants";
+import { registerMcpIpc } from "./mcp/ipc";
+import { createProposalLinks } from "./mcp/links";
+import { proposalIn, remoteProposals } from "./mcp/remote";
+import { createProposalStore } from "./mcp/store";
+import { createHistoryTurns } from "./mcp/turns";
 import { calendarUrl, createJoin } from "./meetings";
+import { createFixtureAudio, seedFixtureMeeting } from "./meetings/fixture";
+import { registerMeetingsIpc } from "./meetings/ipc";
+import { createPublisher } from "./meetings/publisher";
+import { createRecordingManager } from "./meetings/recording";
+import { openMeetingStore } from "./meetings/store";
+import { createSummarizer } from "./meetings/summarizer";
+import { createTranscription } from "./meetings/transcription";
+import { createFixtureTranscription } from "./meetings/transcription/fixture";
+import { applyFromWindow } from "./proposals";
+import { SCHEME } from "./scheme";
 import { encryptedFile } from "./session";
 import { createUpdates } from "./updater";
 
@@ -55,10 +86,23 @@ const profile = process.env.CAL_PROFILE;
 if (fixture) app.setPath("userData", mkdtempSync(join(tmpdir(), "cal-fixture-")));
 else if (profile) app.setPath("userData", `${app.getPath("userData")}-${profile}`);
 
-const launchedAt = Date.now();
 const dataDir = app.getPath("userData");
 mkdirSync(dataDir, { recursive: true });
-const store = new LocalStore(openDatabase(join(dataDir, "cal.sqlite")));
+// One Cal at a time per data directory: a second would take this one's recording for one a
+// crash left behind, and its running jobs for interrupted ones. The lock goes by `userData`,
+// so profiles and fixture launches each have their own. Leaves at once, before any database
+// opens; the Cal already running comes to the front instead.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on("second-instance", () => {
+  // Before then the first window is on its way anyway.
+  if (app.isReady()) revealMain();
+});
+
+const launchedAt = Date.now();
+// The app's current instant: in fixture mode, the fixture's clock running from launch.
+const now = () => Date.now() + (fixture ? FIXTURE_NOW.getTime() - launchedAt : 0);
+const database = openDatabase(join(dataDir, "cal.sqlite"));
+const store = new LocalStore(database, { now });
 if (fixture) seedFixture(store);
 const data = storeSource(store);
 const calkit = new Calkit(
@@ -67,27 +111,142 @@ const calkit = new Calkit(
     : join(app.getAppPath(), "native/calkit/.build/release/calkit"),
 );
 const calendar = fixture ? new FixtureCalendar() : calkit;
+// Recorded meetings: a database and a folder of audio of their own, never synced. (A summary
+// the user sends to their other devices is a copy, in the synced database.)
+const recordingsDir = join(dataDir, "recordings");
+const meetingStore = openMeetingStore(join(dataDir, "meetings.sqlite"), now);
+if (fixture) seedFixtureMeeting(meetingStore);
 
 // Sends `channel` to every open window.
 const broadcast = (channel: string, payload: unknown) => {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, payload);
 };
 
+// Undo steps of changes made outside the main window (the capture panel, an assistant).
+const historyTurns = createHistoryTurns<WebContents>({
+  windows: () => mainWindows().map((window) => window.webContents),
+  send: (contents, channel, payload) => contents.send(channel, payload),
+});
+
+// Links to assistants' proposals, for the main window once it listens.
+const proposalLinks = createProposalLinks<WebContents>({
+  windows: () => mainWindows().map((window) => window.webContents),
+  send: (contents, channel, payload) => contents.send(channel, payload),
+});
+
 // Google sign-in through Better Auth on the deployment's site URL (research/11).
 const auth = createDesktopAuth(
   CONVEX_URL.replace(".convex.cloud", ".convex.site"),
   join(dataDir, "auth.json"),
 );
+// Busy times shared with Remote MCP. Made with Local MCP below, and never in a fixture launch.
+let busySlots: BusySlots | undefined;
 const session = new Session(
   CONVEX_URL,
   store,
   encryptedFile(join(dataDir, "session.bin")),
   auth.adapter,
   {
-    auth: (state) => broadcast(channels.authChanged, state),
-    sync: (status) => broadcast(channels.syncChanged, status),
+    auth: (state) => {
+      // Undo steps belong to the account that made them.
+      historyTurns.clear();
+      broadcast(channels.authChanged, state);
+      busySlots?.changed();
+    },
+    sync: (status) => {
+      broadcast(channels.syncChanged, status);
+      busySlots?.connection(status.connected && !status.needsSignIn);
+    },
   },
 );
+
+// AI, off until an account is connected in Settings. Its keys and settings stay on this device.
+const ai = createAiService({
+  vault: createVault(join(dataDir, "ai-vault.json"), fixture ? fixtureCrypto : keychainCrypto),
+  store: createAiStore(join(dataDir, "ai-state.json")),
+  onChange: (state) => {
+    broadcast(channels.aiChanged, state);
+    // An OpenAI key may have come or gone.
+    transcription.aiChanged();
+  },
+  // A fixture launch is offline.
+  ...(fixture && { fetch: () => Promise.reject(new Error("Offline")) }),
+  openExternal: (url) => openOutside(url),
+  claude: createClaudeAgent({ enabled: claudeAgentAllowed(app.isPackaged) }),
+  chatGptOAuth: chatGptOAuthAllowed(app.isPackaged),
+});
+
+const calaudio = new CalAudio(
+  app.isPackaged
+    ? join(process.resourcesPath, "calaudio")
+    : join(app.getAppPath(), "native/calaudio/.build/release/calaudio"),
+  recordingsDir,
+);
+// Turns finished recordings into transcripts, on this Mac unless the user chooses otherwise.
+const transcription = fixture
+  ? createFixtureTranscription((state) => broadcast(channels.transcriptionChanged, state))
+  : createTranscription({
+      audio: calaudio,
+      store: meetingStore,
+      recordingsDir,
+      dataDir,
+      prefsFile: join(dataDir, "transcription-prefs.json"),
+      vault: createVault(join(dataDir, "stt-vault.json"), keychainCrypto),
+      ai,
+      now,
+      onChange: (state) => broadcast(channels.transcriptionChanged, state),
+      onStored: () => meetings.changed(),
+      onTranscribed: (meetingId) => summarizer.transcribed(meetingId),
+    });
+// Turns transcripts into notes with the user's AI model, when asked.
+const summarizer = createSummarizer({
+  store: meetingStore,
+  ai,
+  settingsFile: join(dataDir, "meeting-notes.json"),
+  now,
+  onChange: (state) => broadcast(channels.meetingNotesChanged, state),
+  onStored: () => meetings.changed(),
+});
+// Sends summaries to the user's other devices, and takes them back.
+const publisher = createPublisher({
+  store: meetingStore,
+  synced: store,
+  account: () => {
+    const state = session.state();
+    return state.status === "signedIn" && !session.status().needsSignIn ? state.userId : undefined;
+  },
+  notes: summarizer.current,
+  onStored: () => meetings.changed(),
+});
+
+const meetings = createRecordingManager({
+  audio: fixture ? createFixtureAudio() : calaudio,
+  store: meetingStore,
+  recordingsDir,
+  prefsFile: join(dataDir, "meetings-prefs.json"),
+  now,
+  onChange: (state) => {
+    broadcast(channels.meetingsChanged, state);
+    desk.recordingChanged();
+  },
+  onLevels: (levels) => {
+    for (const window of mainWindows()) window.webContents.send(channels.meetingsLevels, levels);
+  },
+  openMicSettings: () =>
+    void openOutside("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"),
+  transcriptionModel: transcription.selectedModelId,
+  modelAtEnd: transcription.modelAtEnd,
+  onRecorded: transcription.wake,
+  onDelete: (meetingId) => {
+    transcription.forget(meetingId);
+    summarizer.forget(meetingId);
+  },
+  onDeleted: () => {
+    summarizer.deleted();
+    publisher.flush();
+  },
+  syncedAs: () => store.user,
+});
 
 // Finishes Google sign-in from the callback link or a pasted code.
 async function completeSignIn(linkOrCode: string) {
@@ -95,10 +254,19 @@ async function completeSignIn(linkOrCode: string) {
   return session.signedIn();
 }
 
-// The browser hands sign-in back as dev.aritra.cal://auth/callback#token=…. Registered
+// The browser hands sign-in back as dev.aritra.cal://auth/callback#token=…, and an assistant
+// using Remote MCP links to a change it proposed as dev.aritra.cal://proposal/<id>. Registered
 // before `ready` so a link that launches the app isn't missed (works in packaged builds).
 app.setAsDefaultProtocolClient(SCHEME);
 app.on("open-url", (event, url) => {
+  const proposal = proposalIn(url);
+  if (proposal) {
+    event.preventDefault();
+    proposalLinks.open(proposal);
+    // Before then the first window is on its way anyway.
+    if (app.isReady()) revealMain();
+    return;
+  }
   if (!url.startsWith(`${SCHEME}://auth/callback`)) return;
   event.preventDefault();
   completeSignIn(url).catch((error: unknown) =>
@@ -107,7 +275,10 @@ app.on("open-url", (event, url) => {
 });
 
 data.subscribe((tables) => broadcast(channels.dataChanged, tables));
-calendar.onChange(() => broadcast(channels.calendarChanged, null));
+calendar.onChange(() => {
+  broadcast(channels.calendarChanged, null);
+  busySlots?.changed();
+});
 
 // Fixture launches record what they would open, for the scripts to read.
 const opened: string[] = [];
@@ -162,20 +333,19 @@ ipcMain.on(channels.config, (event) => {
     : null;
 });
 
-handle(channels.data, (call: DataCall) => {
-  switch (call.method) {
-    case "list":
-      return data.list(...call.args);
-    case "get":
-      return data.get(...call.args);
-    case "insert":
-      return data.insert(...call.args);
-    case "update":
-      return data.update(...call.args);
-    case "remove":
-      return data.remove(...call.args);
-  }
-});
+handle(channels.data, dataHandler(data));
+
+handleFrom(
+  channels.applyProposal,
+  (event, proposal: ApplicableProposal, options?: ProposalOptions) =>
+    applyFromWindow(store, proposal, options, {
+      fromCapture: capture?.owns(event.sender) ?? false,
+      record: historyTurns.record,
+    }),
+);
+
+handleFrom(channels.historyRecordTake, ({ sender }) => historyTurns.claim(sender));
+handleFrom(channels.historyTurnTake, ({ sender }, id: number) => historyTurns.take(sender, id));
 
 handle(channels.auth, (call: AuthCall) => {
   switch (call.method) {
@@ -196,11 +366,14 @@ handle(channels.syncStatus, () => session.status());
 // the writer refreshes itself, and fixture calendars never report changes on their own.
 async function written<T>(event: IpcMainInvokeEvent, write: Promise<T>) {
   const result = await write;
+  calendarWritten(event.sender);
+  return result;
+}
+function calendarWritten(writer?: WebContents) {
   desk.changed();
   for (const window of BrowserWindow.getAllWindows()) {
-    if (window.webContents !== event.sender) window.webContents.send(channels.calendarChanged);
+    if (window.webContents !== writer) window.webContents.send(channels.calendarChanged);
   }
-  return result;
 }
 
 handleFrom(channels.calendar, (event, call: CalendarCall) => {
@@ -222,6 +395,73 @@ handleFrom(channels.calendar, (event, call: CalendarCall) => {
   }
 });
 
+registerAiIpc(handleFrom, ai);
+registerMeetingsIpc(handleFrom, meetings, transcription, summarizer, publisher);
+
+// AI assistants on this Mac, off until turned on in Settings. Their stdio adapter and Claude
+// Desktop's bundle are built by scripts/build-mcpb.ts.
+const mcpFiles = app.isPackaged
+  ? join(process.resourcesPath, "mcp")
+  : join(app.getAppPath(), "out/mcp");
+const mcpChanged = (state: McpState) => broadcast(channels.mcpChanged, state);
+const accounts = watchAccount(store);
+const mcp = fixture
+  ? createFixtureMcp(mcpChanged, (file) => opened.push(file))
+  : createLocalMcp({
+      dir: join(dataDir, "mcp"),
+      // Where the adapter looks unless it is told otherwise (src/mcp/stdio.ts).
+      isDefaultDir: dataDir === join(app.getPath("appData"), "Cal"),
+      prefsFile: join(dataDir, "mcp-prefs.json"),
+      convexUrl: CONVEX_URL,
+      adapter: join(mcpFiles, "cal-mcp.mjs"),
+      bundle: join(mcpFiles, "Cal-Local.mcpb"),
+      accounts,
+      busySlots: (onChange) => {
+        busySlots = createBusySlots(
+          {
+            session,
+            calendar,
+            desk: () => deskPrefs,
+            now,
+            file: join(dataDir, "mcp-busy-slots.json"),
+            onError: (error) => console.error("Sharing busy times:", error),
+          },
+          onChange,
+        );
+        return busySlots;
+      },
+      server: (prefs) => {
+        const backendFor = createLocalBackend({
+          store,
+          accounts,
+          proposals: createProposalStore(database, store, now),
+          calendar,
+          meetings: meetingStore,
+          prefs,
+          desk: () => deskPrefs,
+          now,
+          commitInTurn: historyTurns.inTurn,
+          onCalendarWrite: calendarWritten,
+        });
+        return (signal) =>
+          createMcpServer({
+            backend: backendFor(signal),
+            version: app.getVersion(),
+            now: () => new Date(now()),
+            onError: (error) => console.error("Local MCP:", error),
+          });
+      },
+      openPath: (path) => shell.openPath(path),
+      onChange: mcpChanged,
+      onError: (error) => console.error("Local MCP:", error),
+    });
+registerMcpIpc(
+  handleFrom,
+  mcp,
+  remoteProposals({ session, store }),
+  fixture ? createFixtureGrants() : oauthGrants(session),
+);
+
 handle(channels.openInCalendar, (target: CalendarTarget) => openOutside(calendarUrl(target)));
 
 handle(channels.joinMeeting, (url: string) => joinMeeting(url));
@@ -241,9 +481,31 @@ handleFrom(channels.background, (event, color: string) => {
 const desk = createDesk({
   data,
   calendar,
-  now: () => new Date(Date.now() + (fixture ? FIXTURE_NOW.getTime() - launchedAt : 0)),
+  now: () => new Date(now()),
   join: joinMeeting,
   reveal: (day, eventId) => reveal({ day, eventId }),
+  joinAndTranscribe: (day, eventId) => reveal({ day, eventId, record: true }),
+  recording: {
+    state: () => meetings.state().recording,
+    run: (action) => {
+      switch (action) {
+        case "pause":
+          return meetings.pause();
+        case "resume":
+          return meetings.resume();
+        case "mute":
+          return meetings.setMicMuted(true);
+        case "unmute":
+          return meetings.setMicMuted(false);
+        case "stop":
+          return meetings.stop();
+        case "keep":
+          return meetings.continuePastEnd();
+        case "show":
+          return reveal({ recording: true });
+      }
+    },
+  },
   quickEntry: () => capture?.show(),
   file: join(dataDir, "desk.json"),
   // CAL_DESK=1 shows the real menu bar item in a fixture launch.
@@ -251,7 +513,13 @@ const desk = createDesk({
 });
 if (fixture) Object.assign(globalThis, { calDesk: desk });
 
-handle(channels.desk, (prefs: DeskPrefs) => desk.setPrefs(prefs));
+// As the main window last reported them. Until it has, nobody knows which calendars are hidden.
+let deskPrefs: DeskPrefs | undefined;
+handle(channels.desk, (prefs: DeskPrefs) => {
+  deskPrefs = prefs;
+  desk.setPrefs(prefs);
+  busySlots?.changed();
+});
 
 handle(channels.dockIcon, (dataUrl: string) => {
   if (fixture || typeof dataUrl !== "string") return;
@@ -262,7 +530,7 @@ handle(channels.dockIcon, (dataUrl: string) => {
 // A reveal asked for while no window was listening; the next window takes it.
 let pendingReveal: RevealTarget | undefined;
 
-// Brings up the main window on a day. A window still loading asks for it once it's ready.
+// Brings up the main window on what was asked for. A window still loading asks for it once it's ready.
 function reveal(target: RevealTarget) {
   const open = mainWindows()[0];
   const listening = open !== undefined && !open.webContents.isLoading();
@@ -277,6 +545,10 @@ handleFrom(channels.revealTake, (event) => {
   pendingReveal = undefined;
   return target;
 });
+
+handleFrom(channels.proposalTake, ({ sender }) =>
+  capture?.owns(sender) ? [] : proposalLinks.take(sender),
+);
 
 // Interface size: the window zooms itself (preload); main keeps the traffic lights
 // centred on its top band, 52px tall at 100%, as `trafficLightPosition` does at launch.
@@ -301,6 +573,10 @@ let capture: ReturnType<typeof createCapture> | undefined;
 
 handle(channels.captureOpen, () => capture?.show());
 handle(channels.captureHide, () => capture?.hide());
+handle(channels.aiSettings, () => {
+  capture?.hide();
+  reveal({ settings: "ai" });
+});
 handleFrom(channels.captureSize, (event, width: number, height: number) => {
   if (capture?.owns(event.sender)) capture.setSize(width, height);
 });
@@ -379,6 +655,17 @@ function createWindow() {
   });
   window.once("ready-to-show", () => window.show());
   holdClose(window);
+  // Its undo history goes with the page, and so does what it listens for.
+  const { webContents } = window;
+  const pageGone = () => {
+    historyTurns.gone(webContents);
+    proposalLinks.gone(webContents);
+  };
+  webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) pageGone();
+  });
+  webContents.on("render-process-gone", pageGone);
+  webContents.on("destroyed", pageGone);
   // The window only ever shows Cal; web links open in the browser instead.
   const openLink = (url: string) => {
     if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url);
@@ -483,12 +770,36 @@ function closeForUpdate() {
   });
 }
 
+// The transcription first: it works through the recorder's helper too.
+const closeRecorder = () =>
+  transcription
+    .dispose()
+    .then(meetings.dispose)
+    .catch((error: unknown) => console.error("Closing the recorder:", error));
+
 const updates = createUpdates({
   publish: (state) => broadcast(channels.updateChanged, state),
   reveal: revealMain,
-  closeWindows: closeForUpdate,
+  // The install's own quit can't be held up (will-quit), so the recorder is closed first,
+  // saving any recording. One that can't be saved in time is finished by the helper.
+  closeWindows: async () => {
+    // Set already here: nothing may open a window or quit while the recording is saved.
+    installingUpdate = true;
+    closingForUpdate = true;
+    await closeRecorder();
+    // The install failed meanwhile, and Cal carries on with its windows.
+    if (!installingUpdate) {
+      closingForUpdate = false;
+      return;
+    }
+    await closeForUpdate();
+  },
   installFailed: () => {
     installingUpdate = false;
+    meetings
+      .reopen()
+      .then(transcription.start)
+      .catch((error: unknown) => console.error("Reopening the recorder:", error));
     // Every window closed for the install; bring one back to say what went wrong.
     revealMain();
   },
@@ -534,6 +845,11 @@ function buildMenu() {
         command("Quick Entry", "task.quickEntry"),
         command("Quick Entry from Any App", CAPTURE_COMMAND),
         command("Join Call", "event.join"),
+        { type: "separator" },
+        command("Join & Transcribe", "meeting.join"),
+        command("Start Recording…", "meeting.record"),
+        command("Stop Recording", "meeting.stop"),
+        command("Meeting Notes", "meeting.notes"),
         { type: "separator" },
         command("New Project", "project.new"),
         command("New Area", "area.new"),
@@ -586,7 +902,16 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
+  // Before anything waiting is uploaded.
+  publisher.flush();
   if (!fixture) session.init();
+  // Recordings a crash or power cut left open.
+  meetings
+    .recoverOrphaned()
+    .catch((error: unknown) => console.error("Recovering recordings:", error));
+  transcription.start();
+  summarizer.start();
+  void mcp.start();
   buildMenu();
   const window = createWindow();
   capture = createCapture({
@@ -601,6 +926,8 @@ app.whenReady().then(() => {
   if (fixture) Object.assign(globalThis, { calCapture: capture });
   else window.once("ready-to-show", () => capture?.warm());
   updates.start();
+  // Model lists over 6 hours old. Does nothing while AI is off.
+  ai.refreshModels().catch((error: unknown) => console.error("AI models:", error));
   app.on("activate", () => {
     if (mainWindows().length === 0 && !installingUpdate) createWindow();
   });
@@ -621,14 +948,30 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
   desk.stop();
+  mcp.stop();
+  // Before the AI service: jobs under way go back in the queue instead of failing.
+  void transcription.dispose();
+  void summarizer.dispose();
+  ai.dispose();
   void session.close();
 });
 
 // Every window has closed, so their saves are done: an event written just before ⌘Q
-// still has calkit to reach EventKit through.
-app.on("will-quit", () => {
+// still has calkit to reach EventKit through. The quit waits, for seconds at most, while a
+// recording is saved, and is asked for again after. An update's quit never waits: calling
+// it off would call off the install, and closeWindows has closed the recorder already.
+let recorderClosed = false;
+app.on("will-quit", (event) => {
   globalShortcut.unregisterAll();
   calkit.stop();
+  if (installingUpdate || recorderClosed) return;
+  if (!meetings.needsClosing() && !transcription.running()) return;
+  event.preventDefault();
+  void closeRecorder().finally(() => {
+    recorderClosed = true;
+    // A turn later: Electron ignores a quit asked for while it is still calling off this one.
+    setImmediate(() => app.quit());
+  });
 });
 
 app.on("quit", () => {
