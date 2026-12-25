@@ -35,7 +35,7 @@ const ACCESS_LABELS: Record<CalendarAccess, string> = {
 export function SettingsSheet() {
   const { auth, sync } = useAccount();
   const { access, request } = useCalendarAccess();
-  const { enabled: aiEnabled } = useAiState();
+  const { enabled: aiEnabled, connections: aiAccounts } = useAiState();
   const colors = useColors();
   const { account, device, setAccount } = useSettings();
   const signIn = () => router.push("/sign-in");
@@ -96,7 +96,7 @@ export function SettingsSheet() {
           <Section title="AI">
             <Row
               title="AI"
-              value={aiEnabled ? "On" : "Off"}
+              value={aiAccounts.length === 0 ? "Not set up" : aiEnabled ? "On" : "Off"}
               last
               onPress={() => router.push("/ai-settings")}
             >

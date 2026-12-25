@@ -160,7 +160,7 @@ const session = new Session(
   },
 );
 
-// AI, off until turned on in Settings. Its keys and settings stay on this device.
+// AI, off until an account is connected in Settings. Its keys and settings stay on this device.
 const ai = createAiService({
   vault: createVault(join(dataDir, "ai-vault.json"), fixture ? fixtureCrypto : keychainCrypto),
   store: createAiStore(join(dataDir, "ai-state.json")),

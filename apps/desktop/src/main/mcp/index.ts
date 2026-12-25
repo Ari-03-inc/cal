@@ -9,7 +9,7 @@ import { createMcpSocket } from "./socket";
 
 /*
  * Local MCP: whether it runs, and what the user lets assistants do with it. Off until turned
- * on in Settings > AI, and none of it is synced.
+ * on in Settings > Connected apps, and none of it is synced.
  */
 
 // A failure whose message is written for the user.

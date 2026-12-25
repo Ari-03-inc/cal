@@ -72,7 +72,7 @@ let onExchange = () => {};
 let revokeReply: () => Response | Promise<Response>;
 let refreshReply: () => Response | Promise<Response>;
 let responsesReply: () => Response | Promise<Response>;
-let modelsReply: () => Response;
+let modelsReply: () => Response | Promise<Response>;
 let issued = 0;
 let browserVisits = true;
 
@@ -176,10 +176,16 @@ const ask = (over: Partial<AiRunRequest> = {}): AiRunRequest => ({
   prompt: "Hello",
   ...over,
 });
+// Signs in, and waits for the model list that comes after.
+async function signIn(service: ReturnType<typeof makeService>, id?: string) {
+  const connection = await service.connectChatGpt(id);
+  while (service.state().refreshing.length > 0) await Bun.sleep(1);
+  return connection;
+}
 // Signed in, with AI on.
 async function signedIn() {
   const service = makeService();
-  const connection = await service.connectChatGpt();
+  const connection = await signIn(service);
   service.setEnabled(true);
   return { service, connection, model: { connectionId: connection.id, modelId: MODEL } };
 }
@@ -242,7 +248,7 @@ describe("signing in with ChatGPT", () => {
       resource: "https://api.openai.com/v1",
     });
 
-    await service.connectChatGpt();
+    await signIn(service);
     const [, second] = authorizations;
     for (const name of ["state", "nonce", "code_challenge"])
       expect(second?.searchParams.get(name)).not.toBe(first?.searchParams.get(name));
@@ -254,7 +260,7 @@ describe("signing in with ChatGPT", () => {
 
   test("keeps the tokens encrypted and shows only the account", async () => {
     const { service, connection } = await signedIn();
-    expect(connection).toMatchObject({
+    expect(service.state().connections[0]).toMatchObject({
       provider: "chatgpt",
       authKind: "chatgpt_plan",
       accountLabel: "sam@example.com",
@@ -291,7 +297,7 @@ describe("signing in with ChatGPT", () => {
     expect(service.state().connections).toEqual([]);
 
     onExchange = () => {};
-    await makeService().connectChatGpt();
+    await signIn(makeService());
     const again = authorizations.at(-1)?.searchParams;
     expect(again?.get("client_id")).toBe(CLIENT);
     expect(again?.has("agent_name_hint")).toBe(false);
@@ -344,7 +350,7 @@ describe("signing in with ChatGPT", () => {
         await browser(href);
       },
     });
-    expect((await service.connectChatGpt()).status).toBe("ready");
+    expect((await signIn(service)).status).toBe("ready");
     expect(reply).toStartWith("HTTP/1.1 400");
     expect(reply.toLowerCase()).toContain("connection: close");
   });
@@ -391,7 +397,7 @@ describe("signing in with ChatGPT", () => {
     const first = failure(service.connectChatGpt());
     while (authorizations.length < 1) await Bun.sleep(1);
     browserVisits = true;
-    const connected = await service.connectChatGpt();
+    const connected = await signIn(service);
     expect(await first).toEqual(coded("cancelled"));
     expect(service.state().connections.map(({ id }) => id)).toEqual([connected.id]);
   });
@@ -411,7 +417,7 @@ describe("signing in with ChatGPT", () => {
     expect(service.state().connections).toEqual([]);
     expect(sentTo("/v1/models")).toEqual([]);
     scope = FULL_SCOPE;
-    await service.connectChatGpt();
+    await signIn(service);
     const again = authorizations.at(-1)?.searchParams;
     expect(again?.get("prompt")).toBe("consent");
     expect(again?.get("client_id")).toBe(CLIENT);
@@ -419,26 +425,76 @@ describe("signing in with ChatGPT", () => {
 
   test("the same account updates its connection; another gets its own", async () => {
     const { service, connection } = await signedIn();
-    expect((await service.connectChatGpt()).id).toBe(connection.id);
+    expect((await signIn(service)).id).toBe(connection.id);
     claims = { sub: "user-2", email: "alex@example.com" };
-    expect((await service.connectChatGpt()).id).not.toBe(connection.id);
+    expect((await signIn(service)).id).not.toBe(connection.id);
     expect(service.state().connections.map(({ accountLabel }) => accountLabel)).toEqual([
       "sam@example.com",
       "alex@example.com",
     ]);
   });
 
+  test("is connected as soon as it is saved, without waiting for the models", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const reply = modelsReply;
+    modelsReply = async () => {
+      await promise;
+      return reply();
+    };
+    const states: AiState[] = [];
+    const service = makeService({ onChange: (next) => states.push(next) });
+    const { id } = await service.connectChatGpt();
+    // The windows hear of the account and its refresh together.
+    const loading = { enabled: true, connections: [{ id }], models: [], refreshing: [id] };
+    expect(states).toHaveLength(1);
+    expect(states[0]).toMatchObject(loading);
+    // The sign-in is over, so there is nothing left to give up on.
+    service.cancelConnect();
+    expect(service.state()).toMatchObject(loading);
+    resolve();
+    await Bun.sleep(5);
+    expect(states.at(-1)).toMatchObject({ refreshing: [], connections: [{ modelCount: 2 }] });
+    expect(states.at(-1)?.models).toHaveLength(2);
+  });
+
+  test("stays connected when the first list doesn't come, or can't be saved", async () => {
+    const reply = modelsReply;
+    modelsReply = () => json({}, 500);
+    const service = makeService();
+    await signIn(service);
+    expect(service.state().connections).toMatchObject([
+      { status: "ready", lastError: { code: expect.any(String) } },
+    ]);
+    await service.clearAllConnections();
+
+    modelsReply = reply;
+    const real = createAiStore(join(dir, "ai-state.json"));
+    const states: AiState[] = [];
+    const unsaving = makeService({
+      store: {
+        ...real,
+        update: (patch) => {
+          if (patch.cache) throw new Error("Disk full");
+          real.update(patch);
+        },
+      },
+      onChange: (next) => states.push(next),
+    });
+    await signIn(unsaving);
+    expect(states.at(-1)).toMatchObject({ refreshing: [], connections: [{ status: "ready" }] });
+  });
+
   test("reconnecting keeps the account's name when OpenAI leaves it out", async () => {
     const { service, connection } = await signedIn();
     claims = { email: undefined };
-    expect((await service.connectChatGpt(connection.id)).accountLabel).toBe("sam@example.com");
-    expect((await service.connectChatGpt()).accountLabel).toBe("sam@example.com");
+    expect((await signIn(service, connection.id)).accountLabel).toBe("sam@example.com");
+    expect((await signIn(service)).accountLabel).toBe("sam@example.com");
   });
 
   test("reconnecting keeps the client and refuses another account", async () => {
     const { service, connection } = await signedIn();
     callbackQuery = { client_id: undefined };
-    expect((await service.connectChatGpt(connection.id)).id).toBe(connection.id);
+    expect((await signIn(service, connection.id)).id).toBe(connection.id);
     const again = authorizations.at(-1)?.searchParams;
     expect(again?.get("client_id")).toBe(CLIENT);
     expect(again?.get("login_hint")).toBe("sam@example.com");
@@ -642,7 +698,10 @@ describe("asking on a ChatGPT plan", () => {
     for (const limit of limits) {
       responsesReply = limit;
       requests = [];
-      expect(await failure(service.run(ask()))).toEqual(coded("quota_exceeded"));
+      expect(await failure(service.run(ask()))).toMatchObject({
+        code: "quota_exceeded",
+        message: expect.stringContaining("Settings > AI"),
+      });
       expect(sentTo("/v1/responses").map(tokenOf)).toEqual(["Bearer access-1"]);
     }
     const own = (state: AiState) => state.connections.find(({ id }) => id === connection.id);
@@ -768,7 +827,7 @@ describe("a ChatGPT sign-in's tokens", () => {
     expect(left).toMatchObject({ clientId: CLIENT, subject: "user-1" });
     expect(left?.accessToken ?? left?.refreshToken).toBeUndefined();
 
-    expect(await service.connectChatGpt(connection.id)).toMatchObject({
+    expect(await signIn(service, connection.id)).toMatchObject({
       id: connection.id,
       status: "ready",
     });
@@ -818,7 +877,7 @@ describe("a sign-in OpenAI has ended", () => {
       },
     };
     const service = makeService({ vault });
-    const { id } = await service.connectChatGpt();
+    const { id } = await signIn(service);
     service.setEnabled(true);
     // Due for a refresh, and good for four more minutes.
     clock = NOW + HOUR - 4 * 60_000;
@@ -856,7 +915,7 @@ describe("a sign-in OpenAI has ended", () => {
       expect(sentTo("/v1/models")).toEqual([]);
 
       // Signing in again brings tokens of its own.
-      await makeService().connectChatGpt(id);
+      await signIn(makeService(), id);
       expect(sentTo("/v1/models").map(tokenOf)).toEqual(["Bearer access-2"]);
     },
   );
@@ -936,16 +995,16 @@ describe("which ChatGPT connection a sign-in is for", () => {
   test("two workspaces of one person are two connections", async () => {
     const { service, connection } = await signedIn();
     callbackQuery = { client_id: "client_issued_2" };
-    const other = await service.connectChatGpt();
+    const other = await signIn(service);
     expect(other.id).not.toBe(connection.id);
     expect([connection.id, other.id].map((id) => secretOf(id))).toMatchObject([
       { clientId: CLIENT, subject: "user-1", accessToken: "access-1" },
       { clientId: "client_issued_2", subject: "user-1", accessToken: "access-2" },
     ]);
     // Each is found again by both.
-    expect((await service.connectChatGpt()).id).toBe(other.id);
+    expect((await signIn(service)).id).toBe(other.id);
     callbackQuery = {};
-    expect((await service.connectChatGpt()).id).toBe(connection.id);
+    expect((await signIn(service)).id).toBe(connection.id);
   });
 
   test("one whose identity can't be read is never overwritten, same email or not", async () => {
@@ -958,7 +1017,7 @@ describe("which ChatGPT connection a sign-in is for", () => {
     expect(authorizations).toEqual([]);
     expect(vault.get(connection.id)).toBe("damaged");
 
-    const added = await service.connectChatGpt();
+    const added = await signIn(service);
     expect(added).toMatchObject({ accountLabel: "sam@example.com" });
     expect(added.id).not.toBe(connection.id);
     expect(vault.get(connection.id)).toBe("damaged");
@@ -1036,7 +1095,7 @@ describe("removing a ChatGPT connection", () => {
   test("removing every connection ends each sign-in", async () => {
     const { service } = await signedIn();
     claims = { sub: "user-2" };
-    await service.connectChatGpt();
+    await signIn(service);
     const state = await service.clearAllConnections();
     expect(sentTo("/oauth/revoke").map(({ init }) => form(init).token)).toEqual([
       "refresh-1",
@@ -1046,7 +1105,7 @@ describe("removing a ChatGPT connection", () => {
     expect(state.connections).toEqual([]);
     expect(readdirSync(dir)).not.toContain("ai-vault.json");
 
-    await service.connectChatGpt();
+    await signIn(service);
     revokeReply = () => Promise.reject(new Error("Offline"));
     expect((await service.clearAllConnections()).notice).toContain("couldn't confirm");
     expect(readdirSync(dir)).not.toContain("ai-vault.json");
@@ -1059,6 +1118,50 @@ describe("removing a ChatGPT connection", () => {
     await failure(service.run(ask({ model })));
     expect(await service.disconnect(connection.id)).not.toHaveProperty("notice");
     expect(sentTo("/oauth/revoke")).toEqual([]);
+  });
+});
+
+describe("turning AI on", () => {
+  test("the first sign-in does; signing in again doesn't", async () => {
+    const service = makeService();
+    const { id } = await signIn(service);
+    expect(service.state().enabled).toBe(true);
+    expect(savedState().preferences.enabled).toBe(true);
+    service.setEnabled(false);
+    await signIn(service, id);
+    await signIn(service);
+    expect(service.state()).toMatchObject({ enabled: false, connections: [{ id }] });
+  });
+
+  test("not when AI was turned off while signing in", async () => {
+    const service = makeService();
+    onExchange = () => service.setEnabled(false);
+    await signIn(service);
+    expect(service.state()).toMatchObject({ enabled: false, connections: [{ status: "ready" }] });
+    expect(savedState().preferences.enabled).toBe(false);
+  });
+
+  test("nor for a second account, though the first is gone by the time it connects", async () => {
+    const { service, connection } = await signedIn();
+    service.setEnabled(false);
+    claims = { sub: "user-2" };
+    let removing: Promise<unknown> | undefined;
+    onExchange = () => {
+      removing = service.disconnect(connection.id);
+    };
+    const added = await signIn(service);
+    await removing;
+    expect(service.state()).toMatchObject({ enabled: false, connections: [{ id: added.id }] });
+  });
+
+  test("so does the first account this build can show", async () => {
+    const { service } = await signedIn();
+    service.setEnabled(false);
+    const other = makeService({ chatGptOAuth: false });
+    modelsReply = () => json({ data: [{ id: MODEL }] });
+    await other.connectApiKey({ provider: "openai", apiKey: "sk-proj-abcdefghijklmnop72F9" });
+    expect(other.state().connections).toHaveLength(1);
+    expect(other.state().enabled).toBe(true);
   });
 });
 

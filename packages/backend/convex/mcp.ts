@@ -92,7 +92,7 @@ export const markProposalFinalized = mutation({
 });
 
 /*
- * What the user's Mac shares with Remote MCP, and whom it lets in: Settings > AI.
+ * What the user's Mac shares with Remote MCP, and whom it lets in: Settings > Connected apps.
  *
  * A Mac says whose records it means in `accountId`. While another account is signing in there,
  * the token may already be that one's, and then nothing is done.

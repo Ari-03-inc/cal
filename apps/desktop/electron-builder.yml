@@ -61,6 +61,6 @@ protocols:
     schemes: [dev.aritra.cal]
 publish:
   provider: github
-  owner: AritraBonTerra
+  owner: Ari-03-inc
   repo: cal
   releaseType: release

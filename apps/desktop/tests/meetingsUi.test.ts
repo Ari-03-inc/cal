@@ -973,6 +973,17 @@ describe("the ways in", () => {
     });
   });
 
+  test("Connected Apps Settings opens its own tab, and AI Settings still opens AI", async () => {
+    const commands = await withCommands();
+    const found = commands.list(true).find(({ id }) => id === "settings.connectedApps");
+    expect(found?.title).toBe("Connected Apps Settings…");
+    expect(found?.aliases).toEqual(expect.arrayContaining(["mcp", "claude", "assistants"]));
+    await ui.act(async () => commands.run("settings.connectedApps"));
+    expect(ui.ui.get()).toMatchObject({ overlay: "settings", settingsSection: "connectedApps" });
+    await ui.act(async () => commands.run("settings.ai"));
+    expect(ui.ui.get()).toMatchObject({ overlay: "settings", settingsSection: "ai" });
+  });
+
   test("⇧⌘J on an event without a call says so", async () => {
     const commands = await withCommands();
     await ui.act(async () => ui.select({ kind: "event", id: "plain" }));
@@ -1080,6 +1091,7 @@ describe("Settings > Meetings", () => {
     );
     const names = all("nav button").map((each) => each.textContent);
     expect(names[names.indexOf("AI") + 1]).toBe("Meetings");
+    expect(names[names.indexOf("Meetings") + 1]).toBe("Connected apps");
     expect(row("apple:system")).toBeDefined();
   });
 

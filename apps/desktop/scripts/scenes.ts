@@ -1,4 +1,6 @@
+import type { AiState } from "@cal/ai";
 import type { AccountSettings, DeviceSettings } from "@cal/app-core";
+import { channels } from "../src/shared/api";
 
 /*
  * Screens captured by `bun run screenshots` for design review rounds. Each scene starts
@@ -30,6 +32,9 @@ export interface Scene {
   text?: string;
   after?: string[];
   click?: string;
+  // What main tells the window after `click` and before `steps`, by channel: accounts a
+  // fixture launch doesn't have and can't connect.
+  sends?: readonly (readonly [channel: string, value: unknown])[];
   steps?: Step[];
 }
 
@@ -72,6 +77,67 @@ const SETS = [
   },
   { id: "set-home", name: "Home", calendars: ["personal", "family"] },
 ];
+
+const PLAN = {
+  connectionId: "plan",
+  provider: "chatgpt",
+  authKind: "chatgpt_plan",
+  capabilities: {
+    streaming: true,
+    structuredOutputs: true,
+    effortLevels: ["low", "medium", "high"],
+    verified: true,
+  },
+} as const;
+// One ChatGPT plan, connected just now.
+const AI: AiState = {
+  enabled: true,
+  connections: [
+    {
+      id: "plan",
+      provider: "chatgpt",
+      authKind: "chatgpt_plan",
+      label: "ChatGPT",
+      accountLabel: "sam@example.com",
+      status: "ready",
+      lastRefreshedAt: Date.now(),
+      modelCount: 2,
+      createdAt: 1,
+    },
+  ],
+  models: [
+    { ...PLAN, modelId: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", sortOrder: 0 },
+    { ...PLAN, modelId: "gpt-6-luna", displayName: "GPT-6 Luna", sortOrder: 1 },
+  ],
+  preferences: {
+    enabled: true,
+    defaults: {},
+    favorites: [],
+    privacy: { includeEventTitles: false, includeEventNotes: false, shareAvailability: false },
+  },
+  refreshing: [],
+  vaultAvailable: true,
+  claudeAgentEnabled: false,
+  chatGptOAuthEnabled: true,
+};
+// A second account, and no choice yet of which one pays.
+const AI_TWO: AiState = {
+  ...AI,
+  connections: [
+    ...AI.connections,
+    {
+      id: "key",
+      provider: "openai",
+      authKind: "api_key",
+      label: "OpenAI",
+      keyHint: "…72F9",
+      status: "ready",
+      lastRefreshedAt: Date.now(),
+      modelCount: 0,
+      createdAt: 2,
+    },
+  ],
+};
 
 export const scenes: Scene[] = [
   { name: "week-light" },
@@ -477,6 +543,59 @@ export const scenes: Scene[] = [
       { click: "[data-section=meetings]" },
       { click: "button[aria-label='Edit Standup']" },
       { wait: 200 },
+    ],
+  },
+  // Settings > AI before an account is connected, right after the first, and with two.
+  { name: "settings-ai", keys: ["Meta+,"], click: "[data-section=ai]" },
+  { name: "settings-ai-dark", dark: true, keys: ["Meta+,"], click: "[data-section=ai]" },
+  {
+    name: "settings-ai-connected",
+    keys: ["Meta+,"],
+    click: "[data-section=ai]",
+    sends: [[channels.aiChanged, AI]],
+  },
+  {
+    name: "settings-ai-connected-dark",
+    dark: true,
+    keys: ["Meta+,"],
+    click: "[data-section=ai]",
+    sends: [[channels.aiChanged, AI]],
+  },
+  {
+    name: "settings-ai-open",
+    keys: ["Meta+,"],
+    click: "[data-section=ai]",
+    sends: [[channels.aiChanged, AI_TWO]],
+    steps: [
+      { click: "[data-connection=plan] [aria-expanded]" },
+      { click: "button:text-is('Add another account')" },
+      { click: "button:text-is('Advanced')" },
+      { reveal: "h3:text-is('Accounts')" },
+    ],
+  },
+  // Settings > Connected apps: off, on, and what stays behind a click.
+  { name: "settings-connected-apps", keys: ["Meta+,"], click: "[data-section=connectedApps]" },
+  {
+    name: "settings-connected-apps-dark",
+    dark: true,
+    keys: ["Meta+,"],
+    steps: [
+      { click: "[data-section=connectedApps]" },
+      { click: "[role=switch][aria-label='Let apps on this Mac use Cal']" },
+    ],
+  },
+  {
+    name: "settings-connected-apps-away",
+    keys: ["Meta+,"],
+    sends: [
+      [channels.authChanged, { status: "signedIn", userId: "sam", email: "sam@example.com" }],
+      [channels.syncChanged, { pending: 0, connected: true, needsSignIn: false }],
+    ],
+    steps: [
+      { click: "[data-section=connectedApps]" },
+      { click: "button:text-is('Connect an app')" },
+      { click: "button:text-is('Details')" },
+      { reveal: "h3:text-is('Away from this Mac')" },
     ],
   },
   { name: "settings-grid", keys: ["Meta+,"], click: "[data-section=grid]" },

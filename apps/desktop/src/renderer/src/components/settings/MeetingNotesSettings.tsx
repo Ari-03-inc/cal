@@ -33,7 +33,7 @@ export function NotesSettings({ account }: { account: Account }) {
       <Group title="AI meeting notes">
         <Row
           label="Auto-summarize after transcription"
-          note="Sends each new transcript and your notes for that meeting to the provider of your Smart model at that time"
+          note="Sends each new transcript and your notes for that meeting to the provider of the Meeting notes model you have in Settings > AI at that time"
         >
           <Switch
             checked={prefs.autoSummarize}

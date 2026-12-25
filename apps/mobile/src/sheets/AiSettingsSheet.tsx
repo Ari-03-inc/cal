@@ -6,12 +6,13 @@ import {
   type ByokProviderId,
   normalizeEffort,
   PROVIDER_NAMES,
-  sameModelRef,
+  type RoleChoice,
+  roleChoice,
   searchModels,
 } from "@cal/ai";
 import { router } from "expo-router";
 import { ChevronDown, ChevronRight } from "lucide-react-native";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   Alert,
   type GestureResponderEvent,
@@ -44,9 +45,10 @@ import { ModelPickerSheet, type PickerAnchor, pickerAnchor } from "./ModelPicker
 import { ActionRow, Section } from "./SettingsSheet";
 
 /*
- * Settings > AI, as a page sheet: the switch everything depends on, the user's API keys
- * and what they offer, which model does what, and what a request may include. Everything
- * here belongs to this device. Connections that need a Mac don't appear.
+ * Settings > AI, as a page sheet, laid out like the Mac's. Without an account it is little
+ * more than the way to add an API key; with one, the switch everything depends on, the
+ * accounts, the model Ask AI uses, and what a request may include. Everything here belongs to
+ * this device. Connections and choices that need a Mac don't appear.
  */
 
 const PROVIDERS = (["openai", "anthropic", "gemini", "xai"] as const).map((value) => ({
@@ -54,16 +56,25 @@ const PROVIDERS = (["openai", "anthropic", "gemini", "xai"] as const).map((value
   label: PROVIDER_NAMES[value],
 }));
 
-const ROLES: readonly { role: AiRole; title: string }[] = [
-  { role: "fast", title: "Fast" },
-  { role: "smart", title: "Smart" },
-];
+// The only role with a use on this device. Meeting notes ("smart") are made on the Mac.
+const ROLE: AiRole = "fast";
+const ROLE_TITLE = "Ask AI in Quick Entry";
 
 const PRIVACY: readonly { key: keyof AiPrivacyPrefs; title: string }[] = [
-  { key: "includeEventTitles", title: "Include event titles" },
-  { key: "includeEventNotes", title: "Include event notes" },
-  { key: "shareAvailability", title: "Share free/busy availability when requested" },
+  { key: "includeEventTitles", title: "Event names" },
+  { key: "includeEventNotes", title: "Event notes" },
+  { key: "shareAvailability", title: "When you're busy" },
 ];
+
+// What there is to say about the model besides its name.
+const CHOICE_NOTES: Record<RoleChoice["kind"], string | undefined> = {
+  saved: undefined,
+  fallback: "Saved model unavailable. Using this model.",
+  auto: "Chosen automatically.",
+  disconnected: "Connection disconnected. Choose a model.",
+  undecided: "Choose which account to use.",
+  unavailable: "No models yet. Refresh your account's models.",
+};
 
 const STATUS = { error: "Error", expired: "Expired", disconnected: "Disconnected" };
 
@@ -71,16 +82,27 @@ export function AiSettingsSheet() {
   const state = useAiState();
   useFreshModels(state);
   const [adding, setAdding] = useState(false);
-  // The role whose model is being chosen.
-  const [picking, setPicking] = useState<AiRole | null>(null);
+  const [picking, setPicking] = useState(false);
   // Where the row that opened the picker was tapped.
   const [anchor, setAnchor] = useState<PickerAnchor>();
   const { enabled, connections, preferences, vaultAvailable } = state;
+  const { privacy } = preferences;
+  const connected = connections.length > 0;
+  // Whether the first account was connected while this was open, which turned AI on.
+  const [wasConnected, setWasConnected] = useState(connected);
+  const [justTurnedOn, setJustTurnedOn] = useState(false);
+  if (connected !== wasConnected) {
+    setWasConnected(connected);
+    setJustTurnedOn(connected);
+  }
+  const choice = roleChoice(state, ROLE);
+  // A switch left on stays in sight, so it can always be turned off.
+  const showPrivacy = (connected && enabled) || PRIVACY.some(({ key }) => privacy[key]);
 
   const removeAll = () =>
     Alert.alert(
-      "Remove saved connections?",
-      "This deletes every API key from this device, with your default models and favorites.",
+      "Remove all accounts?",
+      "This deletes every API key from this device, with your chosen models and favorites.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -104,21 +126,28 @@ export function AiSettingsSheet() {
         automaticallyAdjustKeyboardInsets
       >
         <View className="w-full max-w-[560px] gap-6 self-center">
-          <Section
-            title="AI features"
-            note={
-              enabled
-                ? "Turning this off stops AI requests and model updates. Your connections stay saved."
-                : "AI requests and automatic model updates are off. You can still connect accounts and refresh models manually."
-            }
-          >
-            <SwitchRow
-              title="AI features"
-              value={enabled}
-              onChange={(value) => void aiActions.setEnabled(value)}
-              last
-            />
-          </Section>
+          {connected && (
+            <Section
+              title="AI in Cal"
+              note={
+                !enabled
+                  ? "AI is off. Cal makes no AI requests, and your accounts stay saved."
+                  : justTurnedOn
+                    ? "AI is now on. You can turn it off anytime here."
+                    : "AI is on. You can turn it off anytime, and your accounts stay saved."
+              }
+            >
+              <SwitchRow
+                title="AI in Cal"
+                value={enabled}
+                onChange={(value) => {
+                  setJustTurnedOn(false);
+                  void aiActions.setEnabled(value);
+                }}
+                last
+              />
+            </Section>
+          )}
 
           {!vaultAvailable && (
             <Text accessibilityRole="alert" className="px-1 text-small text-danger">
@@ -129,81 +158,113 @@ export function AiSettingsSheet() {
 
           {ai.storageFailed() && (
             <Text accessibilityRole="alert" className="px-1 text-small text-danger">
-              Cal couldn't read its saved AI settings, so connections may be missing here. Remove
-              saved connections still deletes every API key.
+              Cal couldn't read its saved AI settings, so accounts may be missing here. Remove all
+              accounts, under Advanced, still deletes every API key.
             </Text>
           )}
 
           <Section
-            title="Connections"
-            note="API keys stay in this device's Keychain and aren't synced."
+            title={connected ? "Accounts" : "Use AI in Cal"}
+            note={
+              connected
+                ? "API keys stay in this device's Keychain and aren't synced."
+                : "Use your own OpenAI, Anthropic, Google Gemini or xAI key. Connecting turns AI on. The key stays in this device's Keychain and isn't synced."
+            }
           >
             {connections.map((connection) => (
               <Connection key={connection.id} state={state} connection={connection} />
             ))}
             {adding && vaultAvailable ? (
-              <ApiKeyForm onClose={() => setAdding(false)} />
+              <ApiKeyForm first={!connected} onClose={() => setAdding(false)} />
+            ) : !connected ? (
+              <View className="p-4">
+                <Button
+                  kind="primary"
+                  title="Add API key"
+                  disabled={!vaultAvailable}
+                  onPress={() => setAdding(true)}
+                />
+              </View>
             ) : vaultAvailable ? (
-              <ActionRow title="Add API key" last onPress={() => setAdding(true)} />
+              <ActionRow title="Add another account" last onPress={() => setAdding(true)} />
             ) : (
-              <Row title="Add API key" value="Unavailable" last />
+              <Row title="Add another account" value="Unavailable" last />
             )}
           </Section>
 
-          <Section
-            title="Default models"
-            note="Fast is for Quick Entry, finding dates and simple edits. Smart is for Ask Cal, planning and constraints."
-          >
-            {ROLES.map(({ role, title }, index) => (
-              <DefaultModel
-                key={role}
+          {connected && enabled && (
+            <Section title="Models" note={CHOICE_NOTES[choice.kind]}>
+              <RoleModel
                 state={state}
-                role={role}
-                title={title}
-                last={index === ROLES.length - 1}
+                choice={choice}
                 onPick={(event) => {
                   setAnchor(pickerAnchor(event));
-                  setPicking(role);
+                  setPicking(true);
                 }}
               />
-            ))}
-          </Section>
+            </Section>
+          )}
 
-          <Section
-            title="Privacy"
-            note="What a request may include beyond your own words. Availability is only the times you're busy."
-          >
-            {PRIVACY.map(({ key, title }, index) => (
-              <SwitchRow
-                key={key}
-                title={title}
-                value={preferences.privacy[key]}
-                onChange={(value) => void aiActions.setPrivacy({ [key]: value })}
-                last={index === PRIVACY.length - 1}
-              />
-            ))}
-          </Section>
+          {showPrivacy && (
+            <Section
+              title="What AI can see"
+              note="What a request may include beyond your own words. When you're busy shares only the times."
+            >
+              {PRIVACY.map(({ key, title }, index) => (
+                <SwitchRow
+                  key={key}
+                  title={title}
+                  value={privacy[key]}
+                  onChange={(value) => void aiActions.setPrivacy({ [key]: value })}
+                  last={index === PRIVACY.length - 1}
+                />
+              ))}
+            </Section>
+          )}
 
-          <Section title="Storage">
+          {/* Always there: keys whose accounts couldn't be read have to be removable too. */}
+          <Disclosure title="Advanced">
+            {connected && enabled && <RoleEffort choice={choice} />}
             <ActionRow title="Clear cached models" onPress={() => void aiActions.clearCache()} />
-            <ActionRow title="Remove saved connections" destructive last onPress={removeAll} />
-          </Section>
+            <ActionRow title="Remove all accounts" destructive last onPress={removeAll} />
+          </Disclosure>
         </View>
       </ScrollView>
       <ModelPickerSheet
-        visible={picking !== null}
+        visible={picking}
         anchor={anchor}
-        title={picking === "smart" ? "Smart Model" : "Fast Model"}
-        value={picking ? preferences.defaults[picking]?.model : undefined}
+        title={ROLE_TITLE}
+        value={"ref" in choice ? choice.ref : undefined}
         onChoose={(model) => {
-          if (!picking) return;
-          const effort = normalizeEffort(model, preferences.defaults[picking]?.effort);
-          void aiActions.setDefaultModel(picking, model, effort);
+          const effort = "effort" in choice ? choice.effort : undefined;
+          void aiActions.setDefaultModel(ROLE, model, normalizeEffort(model, effort));
         }}
-        onClose={() => setPicking(null)}
+        onClose={() => setPicking(false)}
         // They are on this very sheet.
         onManage={() => undefined}
       />
+    </View>
+  );
+}
+
+// A card of rows that stays closed until asked for.
+function Disclosure({ title, children }: { title: string; children: ReactNode }) {
+  const colors = useColors();
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <View className="overflow-hidden rounded-lg bg-canvas">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={title}
+        onPress={() => setOpen(!open)}
+        className="min-h-11 flex-row items-center gap-3 px-4 py-2 active:bg-hover"
+      >
+        <Text className="flex-1 text-body text-ink">{title}</Text>
+        <Chevron size={16} color={colors["edge-strong"]} strokeWidth={1.5} absoluteStrokeWidth />
+      </Pressable>
+      {open && <View className="border-t border-grid">{children}</View>}
     </View>
   );
 }
@@ -383,73 +444,61 @@ function Models({ state, connection }: { state: AiState; connection: AiConnectio
   );
 }
 
-// A role's model, and its effort when the model has levels to choose from.
-function DefaultModel({
+// The model Ask AI uses, and whose account it runs on.
+function RoleModel({
   state,
-  role,
-  title,
-  last,
+  choice,
   onPick,
 }: {
   state: AiState;
-  role: AiRole;
-  title: string;
-  last: boolean;
+  choice: RoleChoice;
   onPick: (event: GestureResponderEvent) => void;
 }) {
-  const mode = useMode();
-  const saved = state.preferences.defaults[role];
-  const { text, disconnected } = chosenModelText(state, saved?.model);
-  const model =
-    saved && !disconnected
-      ? state.models.find((each) => sameModelRef(each, saved.model))
-      : undefined;
-  const effort = model && normalizeEffort(model, saved?.effort);
-  const levels = model?.capabilities.effortLevels ?? [];
-  const pickEffort = () => {
-    if (!model) return;
-    const choose = (level?: string) => () => void aiActions.setDefaultModel(role, model, level);
-    showActionSheet(
-      `${title} model effort`,
-      [
-        { label: "Auto", run: choose() },
-        ...levels.map((level) => ({ label: effortName(level), run: choose(level) })),
-      ],
-      mode,
-    );
-  };
+  const { text } = chosenModelText(state, "ref" in choice ? choice.ref : undefined);
   return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${title} model, ${spokenHint(text).replaceAll(" · ", ", ")}`}
-        onPress={onPick}
-        className="min-h-11 pl-4 active:bg-hover"
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${ROLE_TITLE} model, ${spokenHint(text).replaceAll(" · ", ", ")}`}
+      onPress={onPick}
+      className="min-h-11 flex-row items-center gap-3 px-4 py-2 active:bg-hover"
+    >
+      {/* The model and its account wrap rather than lose their end. */}
+      <Text className="shrink-0 text-body text-ink">{ROLE_TITLE}</Text>
+      <Text
+        className={`min-w-0 flex-1 text-right text-body ${
+          choice.kind === "disconnected" ? "text-danger" : "text-ink-3"
+        }`}
       >
-        {/* The model and its account wrap rather than lose their end. */}
-        <View
-          className={`min-h-11 flex-row items-center gap-3 py-2 pr-4 ${
-            last && levels.length === 0 && !disconnected ? "" : "border-b border-grid"
-          }`}
-        >
-          <Text className="text-body text-ink">{title}</Text>
-          <Text className="min-w-0 flex-1 text-right text-body text-ink-3">{text}</Text>
-        </View>
-      </Pressable>
-      {disconnected && (
-        <Text className={`px-4 py-2 text-small text-danger ${last ? "" : "border-b border-grid"}`}>
-          Connection disconnected. Choose a model.
-        </Text>
-      )}
-      {levels.length > 0 && (
-        <Row
-          title={`${title} effort`}
-          value={effort ? effortName(effort) : "Auto"}
-          last={last}
-          onPress={pickEffort}
-        />
-      )}
-    </>
+        {text}
+      </Text>
+    </Pressable>
+  );
+}
+
+// How hard that model thinks, for one with levels to choose from.
+function RoleEffort({ choice }: { choice: RoleChoice }) {
+  const mode = useMode();
+  const model = "model" in choice ? choice.model : undefined;
+  const levels = model?.capabilities.effortLevels ?? [];
+  if (!model || levels.length === 0) return null;
+  const effort = normalizeEffort(model, "effort" in choice ? choice.effort : undefined);
+  // An effort belongs to a model, so one Cal chose becomes the user's choice.
+  const choose = (level?: string) => () => void aiActions.setDefaultModel(ROLE, model, level);
+  return (
+    <Row
+      title="Ask AI thinking effort"
+      value={effort ? effortName(effort) : "Auto"}
+      onPress={() =>
+        showActionSheet(
+          `${ROLE_TITLE} thinking effort`,
+          [
+            { label: "Auto", run: choose() },
+            ...levels.map((level) => ({ label: effortName(level), run: choose(level) })),
+          ],
+          mode,
+        )
+      }
+    />
   );
 }
 
@@ -459,7 +508,7 @@ function DefaultModel({
  * Closing the form or choosing another provider forgets it too, so one provider's key can't
  * go to another.
  */
-function ApiKeyForm({ onClose }: { onClose: () => void }) {
+function ApiKeyForm({ first, onClose }: { first: boolean; onClose: () => void }) {
   const colors = useColors();
   const [provider, setProvider] = useState<ByokProviderId>("openai");
   const [apiKey, setApiKey] = useState("");
@@ -531,6 +580,7 @@ function ApiKeyForm({ onClose }: { onClose: () => void }) {
       />
       <Text className="text-small text-ink-3">
         Cal checks the key by listing its models, which is free.
+        {first && " Connecting turns AI on."}
       </Text>
       {error && (
         <Text accessibilityRole="alert" className="text-small text-danger">

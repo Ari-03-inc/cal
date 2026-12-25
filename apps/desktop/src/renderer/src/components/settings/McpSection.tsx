@@ -4,13 +4,13 @@ import type { Account } from "../../lib/account";
 import { mcpErrorMessage } from "../../lib/mcp";
 import { showToast } from "../../lib/toast";
 import { Switch } from "../ui";
-import { Group, Row, RowButton } from "./controls";
+import { Disclosure, Group, Intro, Row, RowButton } from "./controls";
 import { RemoteAssistants } from "./RemoteAssistants";
 
 /*
- * Settings > AI > Connect AI assistants: lets assistants on this Mac, such as Claude, use Cal
- * over MCP (main/mcp), and what they may reach. All of it is off until turned on here. Then
- * the same for assistants elsewhere, over Remote MCP.
+ * Settings > Connected apps: lets apps on this Mac, such as Claude, use Cal over MCP
+ * (main/mcp), and what they may reach. All of it is off until turned on here. Then the same
+ * for apps elsewhere, over Remote MCP.
  */
 
 // What main says of Local MCP, kept up to date; null until it has.
@@ -50,7 +50,7 @@ const ACCESS: readonly {
   {
     key: "allowCalendarWrites",
     label: "Allow calendar event edits",
-    note: "Assistants can add, change and delete events in your calendars. ⌘Z in Cal doesn't undo these.",
+    note: "Apps can add, change and delete events in your calendars. ⌘Z in Cal doesn't undo these.",
   },
   {
     key: "allowMeetingSummaries",
@@ -61,7 +61,7 @@ const ACCESS: readonly {
     key: "allowMeetingTranscripts",
     needs: "allowMeetingSummaries",
     label: "Share raw meeting transcripts",
-    note: "What was said, word for word. Cal keeps transcripts on this Mac and never syncs them, but an assistant sends what it reads to its own AI provider. Needs meeting summaries.",
+    note: "What was said, word for word. Cal keeps transcripts on this Mac and never syncs them, but an app sends what it reads to its own AI provider.",
   },
 ];
 
@@ -70,6 +70,8 @@ const STATUS: Record<McpState["status"], { label: string; dot: string }> = {
   stopped: { label: "Stopped", dot: "bg-edge-strong" },
   error: { label: "Couldn't start", dot: "bg-danger" },
 };
+
+const LOCAL = "Let apps on this Mac use Cal";
 
 export function McpSection({ account }: { account: Account }) {
   const state = useMcpState();
@@ -80,74 +82,95 @@ export function McpSection({ account }: { account: Account }) {
     void window.cal.mcp
       .setPrefs(patch)
       .catch((reason: unknown) => showToast(mcpErrorMessage(reason)));
-  const local = (
-    <Group title="Connect AI assistants (MCP)">
-      <Row
-        label="Enable Local MCP server"
-        note={
-          error ??
-          "Lets assistants on this Mac, such as Claude, see your schedule, to-dos and habits, and change them. To-do and habit edits happen right away; larger schedules show a preview first. Hidden calendars are left out. Cal has to be open."
-        }
-      >
-        <span role="status" className="flex items-center gap-1.5 text-small text-ink-2">
-          <span className={`h-1.5 w-1.5 rounded-full ${STATUS[status].dot}`} />
-          {STATUS[status].label}
-        </span>
-        <Switch
-          checked={prefs.enabled}
-          onChange={(enabled) => set({ enabled })}
-          label="Enable Local MCP server"
-        />
-      </Row>
-      <p className="border-grid border-y px-3 py-2 text-small text-ink-3">
-        While this is on, any program running under your macOS account can read Cal's local token
-        and connect. There is no list of approved assistants. It works separately from the AI
-        settings above, including the switches for event titles and notes.
-      </p>
-      {ACCESS.map(({ key, needs, label, note }) => (
-        <Row key={key} label={label} note={note}>
-          <Switch
-            checked={prefs[key]}
-            disabled={!prefs.enabled || (needs !== undefined && !prefs[needs])}
-            onChange={(value) => set({ [key]: value })}
-            label={label}
-          />
-        </Row>
-      ))}
-      <Row label="Claude Desktop" note="Opens Cal's extension in Claude, which asks to install it">
-        <RowButton
-          onClick={() =>
-            void window.cal.mcp
-              .installClaudeDesktop()
-              .catch((reason: unknown) => showToast(mcpErrorMessage(reason)))
-          }
-        >
-          Install in Claude Desktop
-        </RowButton>
-      </Row>
-      <Row label="Claude Code" note="Paste the command into a terminal. Needs Node.js.">
-        <CopyButton text={claudeCodeCommand} label="Copy Claude Code command" />
-      </Row>
-    </Group>
+  // One left on shows even while nothing may connect, so it can be turned off before that
+  // changes.
+  const access = ACCESS.filter(
+    ({ key, needs }) => prefs[key] || (prefs.enabled && (needs === undefined || prefs[needs])),
   );
-  if (!remote) return local;
   return (
     <>
-      {local}
-      <Group title="Remote MCP (Claude.ai, ChatGPT & Claude Code)">
-        <p className="border-grid border-b px-3 py-2 text-small text-ink-3">
-          Works without this Mac, on what Cal syncs: to-dos, blocks, habits and synced meeting
-          summaries, never transcripts. Of your calendars it sees at most when you're busy, if you
-          share that below, so some schedules come here for you to check first.
+      <Intro>Let apps like Claude and ChatGPT use Cal. This is separate from AI inside Cal.</Intro>
+      <Group title="On this Mac">
+        <Row
+          label={LOCAL}
+          note={
+            error ??
+            "Apps such as Claude can see your schedule, to-dos and habits, and change them. To-do and habit edits happen right away; larger schedules show a preview first. Hidden calendars are left out. Cal has to be open."
+          }
+        >
+          <span role="status" className="flex items-center gap-1.5 text-small text-ink-2">
+            <span className={`h-1.5 w-1.5 rounded-full ${STATUS[status].dot}`} />
+            {STATUS[status].label}
+          </span>
+          <Switch checked={prefs.enabled} onChange={(enabled) => set({ enabled })} label={LOCAL} />
+        </Row>
+        <p className="border-grid border-t px-3 py-2 text-small text-ink-3">
+          While this is on, any program running under your macOS login can read Cal's local token
+          and connect. There is no list of approved apps. It works separately from Settings &gt; AI,
+          including the switches there for event names and notes.
         </p>
-        <Row label="Server address" note={remote.url}>
-          <CopyButton text={remote.url} label="Copy address" />
-        </Row>
-        <Row label="Claude Code" note="Paste the command into a terminal, then sign in to Cal">
-          <CopyButton text={remote.command} label="Copy remote command" />
-        </Row>
-        <RemoteAssistants state={state} account={account} />
+        {(access.length > 0 || prefs.enabled) && (
+          <div className="border-t border-grid">
+            {!prefs.enabled && (
+              <p className="px-3 pt-2 text-small text-ink-2">
+                Still allowed, for when you turn this on again:
+              </p>
+            )}
+            {access.map(({ key, label, note }) => (
+              <Row key={key} label={label} note={note}>
+                <Switch
+                  checked={prefs[key]}
+                  onChange={(value) => set({ [key]: value })}
+                  label={label}
+                />
+              </Row>
+            ))}
+            {prefs.enabled && (
+              <>
+                <Row
+                  label="Claude Desktop"
+                  note="Opens Cal's extension in Claude, which asks to install it"
+                >
+                  <RowButton
+                    onClick={() =>
+                      void window.cal.mcp
+                        .installClaudeDesktop()
+                        .catch((reason: unknown) => showToast(mcpErrorMessage(reason)))
+                    }
+                  >
+                    Install in Claude Desktop
+                  </RowButton>
+                </Row>
+                <Row label="Claude Code" note="Paste the command into a terminal. Needs Node.js.">
+                  <CopyButton text={claudeCodeCommand} label="Copy Claude Code command" />
+                </Row>
+              </>
+            )}
+          </div>
+        )}
       </Group>
+      {remote && (
+        <Group title="Away from this Mac">
+          <RemoteAssistants state={state} account={account}>
+            <Disclosure label="Connect an app">
+              <p className="border-b border-grid px-3 py-2 text-small text-ink-3">
+                Works without this Mac, on what Cal syncs: to-dos, blocks, habits and synced meeting
+                summaries, never transcripts. Of your calendars it sees at most when you're busy, if
+                you share that, so some schedules come here for you to check first.
+              </p>
+              <Row label="Server address" note={remote.url}>
+                <CopyButton text={remote.url} label="Copy address" />
+              </Row>
+              <Row
+                label="Claude Code"
+                note="Paste the command into a terminal, then sign in to Cal"
+              >
+                <CopyButton text={remote.command} label="Copy remote command" />
+              </Row>
+            </Disclosure>
+          </RemoteAssistants>
+        </Group>
+      )}
     </>
   );
 }

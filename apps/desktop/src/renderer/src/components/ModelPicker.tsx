@@ -110,7 +110,7 @@ interface ModelPickerProps {
   state: AiState;
   value: ModelRef | undefined;
   onChange: (model: CatalogModel) => void;
-  // What the choice is for, e.g. "Fast model".
+  // What the choice is for, e.g. "Ask AI in Quick Entry model".
   label: string;
   // Draws the list inside this component's parent rather than over the window. The parent
   // has to grow with its content (see PickerPopover).

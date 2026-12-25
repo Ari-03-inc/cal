@@ -1847,7 +1847,7 @@ describe("the transcription service", () => {
     await service.selectTranscriptionModel("openai:whisper-1");
     // Turning AI off stops this too.
     ai.setEnabled(false);
-    expect(() => ai.openAiApiKey()).toThrow("turned off");
+    expect(() => ai.openAiApiKey()).toThrow("AI in Cal is off");
     expect(await code(service.selectTranscriptionModel("openai:whisper-1"))).toBe(
       "engine_unavailable",
     );

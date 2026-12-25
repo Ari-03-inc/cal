@@ -102,7 +102,7 @@ await upsert(
     description:
       "Cal is a keyboard-first calendar, task manager and habit tracker. Plan your day by dragging to-dos onto the calendar as time blocks, and keep habits alongside them.",
     feedbackEmail: contact.email,
-    privacyPolicyUrl: "https://github.com/AritraBonTerra/cal/blob/main/PRIVACY.md",
+    privacyPolicyUrl: "https://github.com/Ari-03-inc/cal/blob/main/PRIVACY.md",
   },
   { attributes: { locale: LOCALE }, ...appLink },
 );

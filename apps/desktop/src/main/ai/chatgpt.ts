@@ -55,7 +55,10 @@ function explained(error: unknown): unknown {
   const as = (code: AiError["code"], message: string) =>
     new AiError(code, message, { retryAfterMs, status, connectionId, modelId });
   if (status === 429 || error.code === "quota_exceeded")
-    return as("quota_exceeded", "You've reached your ChatGPT plan's usage limit for now.");
+    return as(
+      "quota_exceeded",
+      "You've reached your ChatGPT plan's usage limit for now. Check your usage in Settings > AI.",
+    );
   if (status === 401)
     return as(
       "auth_invalid",

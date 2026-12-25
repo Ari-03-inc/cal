@@ -166,7 +166,7 @@ const code = (work: Promise<unknown>) =>
 const titles = (id: string) => store.listProposals(id).map((each) => [each.title, each.status]);
 
 describe("making notes", () => {
-  test("sends the transcript to the Smart model and saves notes and proposals together", async () => {
+  test("sends the transcript to the Meeting notes model and saves notes and proposals together", async () => {
     const id = add("I'll send the deck");
     await make(id);
     expect(sent).toHaveLength(1);

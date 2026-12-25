@@ -50,7 +50,8 @@ export function AskAiControls({
     <>
       <ModelPicker
         state={state}
-        value={override.model ?? state.preferences.defaults[ROLE]?.model ?? selection?.model}
+        // The model that will run. The saved one is named only when nothing can run.
+        value={override.model ?? selection?.model ?? state.preferences.defaults[ROLE]?.model}
         onChange={({ connectionId, modelId }) =>
           onOverride({ ...override, model: { connectionId, modelId } })
         }

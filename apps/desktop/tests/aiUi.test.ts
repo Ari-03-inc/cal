@@ -8,7 +8,7 @@ import type { AiBridge } from "../src/shared/api";
 import { MCP_PREFS_OFF, type McpBridge, type McpState, type RemoteGrant } from "../src/shared/mcp";
 
 /*
- * The model picker, the effort picker and Settings > AI, rendered into a real (happy-dom)
+ * The model picker, the effort picker, Settings > AI and Settings > Connected apps, rendered into a real (happy-dom)
  * page and used like a person would. The renderer reads `window.cal` as it loads, so its
  * modules are imported once the page exists, and the page goes away after this file.
  */
@@ -141,7 +141,7 @@ const bridge: AiBridge = {
 };
 const callsTo = (method: string) => calls.filter(([name]) => name === method);
 
-// Local MCP, for its part of Settings > AI.
+// Local and Remote MCP, for Settings > Connected apps.
 const SYNC = { pending: 0, connected: true, needsSignIn: false };
 const SIGNED_OUT: Account = { auth: { status: "signedOut" }, sync: SYNC };
 const SIGNED_IN: Account = {
@@ -308,7 +308,7 @@ describe("ModelPicker", () => {
     ui.createElement(ui.ModelPicker, {
       state,
       value: undefined,
-      label: "Fast model",
+      label: "Test model",
       onChange: (chosen) => picked.push(chosen),
       ...over,
     });
@@ -320,12 +320,12 @@ describe("ModelPicker", () => {
   test("the button says what is chosen, who pays, and when a choice is needed", async () => {
     await show(picker());
     const trigger = one("[aria-haspopup=listbox]");
-    expect(trigger.getAttribute("aria-label")).toBe("Fast model: Choose model");
+    expect(trigger.getAttribute("aria-label")).toBe("Test model: Choose model");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     await show(picker({ value: ref(ALPHA) }));
-    expect(trigger.getAttribute("aria-label")).toBe("Fast model: Alpha, API key");
+    expect(trigger.getAttribute("aria-label")).toBe("Test model: Alpha, API key");
     await show(picker({ value: ref(GAMMA) }));
-    expect(trigger.getAttribute("aria-label")).toBe("Fast model: Gamma, Plan");
+    expect(trigger.getAttribute("aria-label")).toBe("Test model: Gamma, Plan");
     await show(picker({ value: { connectionId: "gone", modelId: "alpha-1" } }));
     expect(trigger.textContent).toBe("Reconnect or choose");
     // The connection is there but its list was cleared.
@@ -500,7 +500,7 @@ describe("ModelPicker", () => {
     };
     await open({ state: two, value: ref(other) });
     const trigger = one("[aria-haspopup=listbox]");
-    expect(trigger.getAttribute("aria-label")).toBe("Fast model: Alpha, OpenAI …AAAA, API key");
+    expect(trigger.getAttribute("aria-label")).toBe("Test model: Alpha, OpenAI …AAAA, API key");
     expect(trigger.textContent).toContain("…AAAA");
     const rows = all("[role=option]", one("[role=group][aria-label=Favorites]"));
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -687,21 +687,199 @@ describe("ModelEffort", () => {
 });
 
 describe("Settings > AI", () => {
-  const section = () => show(ui.createElement(ui.AiSection, { account: SIGNED_OUT }));
+  const section = () => show(ui.createElement(ui.AiSection));
+  const text = () => document.body.textContent ?? "";
+  const headings = () => all("h3").map((each) => each.textContent);
+  const toggle = (name: string) => one(`[role=switch][aria-label="${name}"]`);
+  const push = (next: AiState) =>
+    ui.act(async () => {
+      state = next;
+      for (const listener of changeListeners) listener(next);
+    });
+  const withPrivacy = (from: AiState, on: Partial<AiState["preferences"]["privacy"]>): AiState => ({
+    ...from,
+    preferences: { ...from.preferences, privacy: { ...from.preferences.privacy, ...on } },
+  });
+  // One account, of the API key kind.
+  const single: AiState = { ...base, connections: [connection()], models: [ALPHA, BETA] };
 
-  test("starts off, with every privacy switch off, and contacts nobody", async () => {
+  test("with nothing connected, offers the ways to connect and says what that does", async () => {
     state = off;
     await section();
-    for (const name of [
-      "AI features",
-      "Include event titles",
-      "Include event notes",
-      "Share free/busy availability when requested",
-    ])
-      expect(one(`[role=switch][aria-label='${name}']`).getAttribute("aria-checked")).toBe("false");
+    expect(text()).toContain("Cal's own AI for Quick Entry, Ask AI, and meeting notes.");
+    expect(headings()).toEqual(["Use AI in Cal"]);
+    expect(text()).toContain("Uses your ChatGPT plan. No API key needed. Connecting turns AI on.");
+    expect(text()).toContain("Use an API key instead");
+    expect(text().match(/Connecting turns AI on/g)).toHaveLength(2);
+    expect(all("[role=switch]")).toEqual([]);
     expect(callsTo("refreshModels")).toEqual([]);
-    await click(one("[role=switch][aria-label='AI features']"));
-    expect(calls).toEqual([["setEnabled", true]]);
+    // Leftovers can be removed all the same.
+    await click(button("Advanced"));
+    expect(button("Clear cached models")).toBeDefined();
+    expect(button("Remove all accounts")).toBeDefined();
+    expect(text()).not.toContain("thinking effort");
+  });
+
+  test("the first account brings the switch, and says AI is now on", async () => {
+    state = off;
+    await section();
+    await push(single);
+    const notice = "AI is now on. You can turn it off anytime here.";
+    expect(all("[role=status]").map((each) => each.textContent)).toContain(notice);
+    expect(headings()).toEqual(["Accounts", "Models", "What AI can see"]);
+    expect(toggle("AI in Cal").getAttribute("aria-checked")).toBe("true");
+    // A second one isn't news.
+    await push(base);
+    await click(toggle("AI in Cal"));
+    expect(callsTo("setEnabled")).toEqual([["setEnabled", false]]);
+    await push({ ...base, enabled: false });
+    expect(text()).not.toContain(notice);
+    await push(base);
+    expect(text()).not.toContain(notice);
+    expect(text()).toContain("AI is on. You can turn it off anytime");
+  });
+
+  test("opened with an account there already, nothing is new", async () => {
+    await section();
+    expect(text()).not.toContain("AI is now on");
+  });
+
+  test("off, models are hidden, and what AI can see too unless some of it is on", async () => {
+    state = { ...base, enabled: false };
+    await section();
+    expect(headings()).toEqual(["Accounts"]);
+    await click(button("Advanced"));
+    expect(text()).toContain("Clear cached models");
+    expect(text()).not.toContain("thinking effort");
+    await push(withPrivacy(state, { shareAvailability: true }));
+    expect(headings()).toEqual(["Accounts", "What AI can see"]);
+    // Nor does removing every account hide a switch that is on.
+    await push(withPrivacy(off, { includeEventTitles: true }));
+    expect(headings()).toEqual(["Use AI in Cal", "What AI can see"]);
+    await click(toggle("Event names"));
+    expect(callsTo("setPrivacy")).toEqual([["setPrivacy", { includeEventTitles: false }]]);
+  });
+
+  test("a ChatGPT sign-in under way outlives an API key connected meanwhile", async () => {
+    state = off;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    signingIn = promise;
+    await section();
+    await click(button("Sign in with ChatGPT"));
+    await click(button("Add key…"));
+    await type("input[aria-label='API key']", "sk-secret-value");
+    const { promise: checked, resolve: accept } = Promise.withResolvers<void>();
+    checkingKey = checked;
+    await click(button("Connect"));
+    await push(single);
+    await ui.act(async () => accept());
+    expect(all("form")).toEqual([]);
+    expect(headings()[0]).toBe("Accounts");
+    expect(text()).toContain("Finish signing in in your browser");
+    // It isn't part of what the closed button opens.
+    const more = button("Add another account");
+    const region = () => document.getElementById(more.getAttribute("aria-controls") ?? "");
+    expect([more.getAttribute("aria-expanded"), region()?.textContent]).toEqual(["false", ""]);
+    await click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(region()?.textContent).toContain("Finish signing in in your browser");
+    expect(text().match(/Finish signing in/g)).toHaveLength(1);
+    await click(more);
+    await click(button("Cancel"));
+    expect(callsTo("cancelConnect")).toHaveLength(1);
+    await ui.act(async () => resolve());
+    expect(text()).not.toContain("Finish signing in in your browser");
+    expect(callsTo("connectChatGpt")).toHaveLength(1);
+  });
+
+  test("a key half typed stays when another account connects", async () => {
+    state = off;
+    await section();
+    await click(button("Add key…"));
+    await type("input[aria-label='API key']", "sk-secret-value");
+    await push(single);
+    expect(keyField()).toBe("sk-secret-value");
+    // Nor do opening and closing the other ways to connect touch it, or count it as theirs.
+    const more = button("Add another account");
+    for (const open of ["false", "true", "false"]) {
+      expect(more.getAttribute("aria-expanded")).toBe(open);
+      const region = document.getElementById(more.getAttribute("aria-controls") ?? "");
+      expect(region && all("form", region).length).toBe(0);
+      expect(keyField()).toBe("sk-secret-value");
+      await click(more);
+    }
+  });
+
+  test("the key form says that connecting turns AI on, only while no account is there", async () => {
+    const notice = "Connecting turns AI on.";
+    const note = "keeps it encrypted on this Mac.";
+    state = off;
+    await section();
+    await click(button("Add key…"));
+    expect(one("form").textContent).toContain(`${note} ${notice}`);
+    await push(single);
+    expect(one("form").textContent).toContain(note);
+    expect(one("form").textContent).not.toContain(notice);
+  });
+
+  test("a key form opened beside an account says so once that account is removed", async () => {
+    state = single;
+    await section();
+    await click(button("Add another account"));
+    await click(button("Add key…"));
+    expect(one("form").textContent).not.toContain("Connecting turns AI on.");
+    await type("input[aria-label='API key']", "sk-secret-value");
+    await push(off);
+    expect(one("form").textContent).toContain("Connecting turns AI on.");
+    expect(keyField()).toBe("sk-secret-value");
+  });
+
+  test("one account: Cal's own choice shows, and says that it is", async () => {
+    state = single;
+    await section();
+    expect(button("Ask AI in Quick Entry model: Alpha, API key")).toBeDefined();
+    expect(button("Meeting notes model: Alpha, API key")).toBeDefined();
+    expect(text().match(/Chosen automatically/g)).toHaveLength(2);
+    // The effort is under Advanced, and setting it makes the model the user's choice.
+    expect(all("[aria-label*='thinking effort']")).toEqual([]);
+    await click(button("Advanced"));
+    await click(button("Meeting notes thinking effort: Auto"));
+    await press("ArrowDown");
+    await press("Enter");
+    expect(callsTo("setDefaultModel")).toEqual([["setDefaultModel", "smart", ref(ALPHA), "low"]]);
+  });
+
+  test("a saved model gone from its list: shows the one that runs, and says so", async () => {
+    const saved = { model: { connectionId: "a", modelId: "retired-1" }, effort: "max" };
+    state = { ...single, preferences: { ...single.preferences, defaults: { smart: saved } } };
+    await section();
+    expect(button("Meeting notes model: Alpha, API key")).toBeDefined();
+    expect(text().match(/Saved model unavailable\. Using this model\./g)).toHaveLength(1);
+    await click(button("Advanced"));
+    expect(button("Meeting notes thinking effort: Auto")).toBeDefined();
+    // The choice isn't replaced by itself.
+    expect(callsTo("setDefaultModel")).toEqual([]);
+    // Without any list, there is only the saved one to name.
+    await push({ ...state, models: [] });
+    expect(button("Meeting notes model: Retired 1, API key")).toBeDefined();
+    expect(text()).not.toContain("Saved model unavailable");
+  });
+
+  test("models still on their way are said to be, not missing", async () => {
+    state = { ...single, models: [], refreshing: ["a"] };
+    await section();
+    expect(text().match(/Loading models…/g)).toHaveLength(2);
+    await push({ ...state, refreshing: [] });
+    expect(text().match(/No models yet/g)).toHaveLength(2);
+  });
+
+  test("two accounts and no choice: asks which, and never picks who pays", async () => {
+    await section();
+    expect(text().match(/Choose which account to use/g)).toHaveLength(2);
+    expect(button("Ask AI in Quick Entry model: Choose model")).toBeDefined();
+    await click(button("Advanced"));
+    expect(all("[aria-label*='thinking effort']")).toEqual([]);
+    expect(callsTo("setDefaultModel")).toEqual([]);
   });
 
   test("fetches the lists that are due when it opens, once", async () => {
@@ -734,8 +912,10 @@ describe("Settings > AI", () => {
   test("a ChatGPT connection says it is a plan, whose, and how to manage or renew it", async () => {
     await section();
     const row = one("[data-connection=b]");
-    for (const text of ["Plan", "sam@example.com", "Using ChatGPT plan"])
-      expect(row.textContent).toContain(text);
+    for (const part of ["ChatGPT plan", "sam@example.com", "Manage usage"])
+      expect(row.textContent).toContain(part);
+    // How many models, refreshing and disconnecting wait inside.
+    expect(row.textContent).not.toMatch(/models|Refresh|Disconnect/);
     expect(one("a", row).getAttribute("href")).toBe("https://chatgpt.com/settings/usage");
     expect(row.textContent).not.toContain("Reconnect");
     await ui.act(async () => {
@@ -751,7 +931,8 @@ describe("Settings > AI", () => {
 
   test("Claude Code is offered only by builds that may use it", async () => {
     await section();
-    const offer = "Use the Claude plan signed in to Claude Code";
+    await click(button("Add another account"));
+    const offer = "Uses the Claude plan signed in to Claude Code";
     expect(host.textContent).not.toContain(offer);
     await ui.act(async () => {
       for (const listener of changeListeners) listener({ ...base, claudeAgentEnabled: true });
@@ -765,12 +946,13 @@ describe("Settings > AI", () => {
     state = { ...off, chatGptOAuthEnabled: false };
     await section();
     expect(host.textContent).not.toContain("Sign in with ChatGPT");
-    expect(host.textContent).toContain("Add API key");
+    expect(host.textContent).toContain("Use an API key");
+    expect(host.textContent).not.toContain("instead");
   });
 
   test("privacy switches change one thing each", async () => {
     await section();
-    await click(one("[role=switch][aria-label='Include event notes']"));
+    await click(toggle("Event notes"));
     expect(callsTo("setPrivacy")).toEqual([["setPrivacy", { includeEventNotes: true }]]);
   });
 
@@ -778,18 +960,22 @@ describe("Settings > AI", () => {
     state = { ...off, vaultAvailable: false };
     await section();
     expect(one("[role=alert]").textContent).toContain("macOS Keychain");
-    expect(button("Add…").hasAttribute("disabled")).toBe(true);
+    for (const name of ["Add key…", "Sign in with ChatGPT"])
+      expect(button(name).hasAttribute("disabled")).toBe(true);
+    await push({ ...base, vaultAvailable: false });
+    expect(one("[role=alert]").textContent).toContain("macOS Keychain");
   });
 
   test("the key form goes away when the vault does", async () => {
     await section();
-    await click(button("Add…"));
+    await click(button("Add another account"));
+    await click(button("Add key…"));
     await type("input[aria-label='API key']", "sk-secret-value");
     await ui.act(async () => {
       for (const listener of changeListeners) listener({ ...base, vaultAvailable: false });
     });
     expect(all("form")).toEqual([]);
-    expect(button("Add…").hasAttribute("disabled")).toBe(true);
+    expect(button("Add key…").hasAttribute("disabled")).toBe(true);
   });
 
   test("the provider stays put while a key is being checked", async () => {
@@ -798,7 +984,8 @@ describe("Settings > AI", () => {
       release = resolve;
     });
     await section();
-    await click(button("Add…"));
+    await click(button("Add another account"));
+    await click(button("Add key…"));
     await type("input[aria-label='API key']", "sk-secret-value");
     await click(button("Connect"));
     const checked = () => one("form [role=radio][aria-checked=true]").textContent;
@@ -811,10 +998,11 @@ describe("Settings > AI", () => {
 
   test("removing every connection takes a second, separate click", async () => {
     await section();
-    await click(button("Remove saved connections"));
+    await click(button("Advanced"));
+    await click(button("Remove all accounts"));
     expect(callsTo("clearAllConnections")).toEqual([]);
     await click(button("Cancel"));
-    await click(button("Remove saved connections"));
+    await click(button("Remove all accounts"));
     // The rest of a double click.
     await ui.act(
       async () =>
@@ -829,14 +1017,15 @@ describe("Settings > AI", () => {
 
   test("a key goes to main and leaves the page, whether it connects or is cancelled", async () => {
     await section();
-    await click(button("Add…"));
+    await click(button("Add another account"));
+    await click(button("Add key…"));
     refuseKey = true;
     await type("input[aria-label='API key']", "sk-secret-value");
     expect(one("input[aria-label='API key']").getAttribute("type")).toBe("password");
     await click(button("Connect"));
     expect(one("form [role=alert]").textContent).toBe("The provider didn't accept this key.");
     await click(button("Cancel"));
-    await click(button("Add…"));
+    await click(button("Add key…"));
     const input = one("input[aria-label='API key']");
     expect(input instanceof HTMLInputElement && input.value).toBe("");
     refuseKey = false;
@@ -858,7 +1047,8 @@ describe("Settings > AI", () => {
 
   test("a key typed for one provider isn't there for another", async () => {
     await section();
-    await click(button("Add…"));
+    await click(button("Add another account"));
+    await click(button("Add key…"));
     refuseKey = true;
     await type("input[aria-label='API key']", "sk-secret-value");
     await click(button("Connect"));
@@ -880,7 +1070,8 @@ describe("Settings > AI", () => {
     });
     refuseKey = true;
     await section();
-    await click(button("Add…"));
+    await click(button("Add another account"));
+    await click(button("Add key…"));
     await type("input[aria-label='API key']", " sk-secret-value ");
     await click(button("Connect"));
     expect(keyField()).toBe("");
@@ -905,10 +1096,10 @@ describe("Settings > AI", () => {
     };
     await section();
     const card = one("[data-connection=a]");
-    for (const text of ["OpenAI", "API key", "…72F9", "Error", "Bad key.", "2 models"])
-      expect(card.textContent).toContain(text);
-    expect(card.textContent).toContain("Refreshed 3 hours ago");
+    for (const part of ["OpenAI", "API key", "…72F9", "Error", "Bad key."])
+      expect(card.textContent).toContain(part);
     await click(one("[aria-expanded]", card));
+    expect(card.textContent).toContain("2 models · Refreshed 3 hours ago");
     expect(all("li", card).map((each) => each.textContent)).toEqual([
       "AlphaLow to Turbo effort",
       "BetaUnverified",
@@ -934,10 +1125,11 @@ describe("Settings > AI", () => {
     };
     await section();
     expect(document.body.textContent).toContain("Connection disconnected. Choose a model.");
-    expect(all("[aria-label^='Fast model effort']")).toEqual([]);
-    expect(one("[aria-label^='Smart model effort']").textContent).toBe("Low");
+    await click(button("Advanced"));
+    expect(all("[aria-label^='Ask AI in Quick Entry thinking effort']")).toEqual([]);
+    expect(one("[aria-label^='Meeting notes thinking effort']").textContent).toBe("Low");
     expect(callsTo("setDefaultModel")).toEqual([]);
-    await click(button("Fast model: Reconnect or choose"));
+    await click(button("Ask AI in Quick Entry model: Reconnect or choose"));
     await type(SEARCH, "alpha");
     await press("Enter");
     // "max" isn't one of Alpha's levels, so it isn't carried over.
@@ -947,47 +1139,72 @@ describe("Settings > AI", () => {
   });
 });
 
-describe("Connect AI assistants (MCP)", () => {
-  const SWITCHES = [
-    "Enable Local MCP server",
-    "Allow calendar event edits",
-    "Share meeting summaries",
-    "Share raw meeting transcripts",
-  ];
+describe("Settings > Connected apps, on this Mac", () => {
+  const LOCAL = "Let apps on this Mac use Cal";
   const control = (name: string) =>
     one(`button[role=switch][aria-label='${name}']`) as HTMLButtonElement;
-  const shown = () =>
-    SWITCHES.map(
-      (name) => [control(name).getAttribute("aria-checked"), control(name).disabled] as const,
-    );
-  const section = () => show(ui.createElement(ui.AiSection, { account: SIGNED_OUT }));
+  const shown = () => all("button[role=switch]").map((each) => each.getAttribute("aria-label"));
+  const text = () => document.body.textContent ?? "";
+  const section = () => show(ui.createElement(ui.McpSection, { account: SIGNED_OUT }));
+  const WARNING = "any program running under your macOS login can read Cal's local token";
 
   test("is off, and what it shares can be chosen only while it is on", async () => {
-    // It has nothing to do with AI features of Cal's own.
-    state = off;
     await section();
-    expect(shown()).toEqual([
-      ["false", false],
-      ["false", true],
-      ["false", true],
-      ["false", true],
-    ]);
-    expect(document.body.textContent).toContain("Stopped");
-    await click(control("Enable Local MCP server"));
-    expect(document.body.textContent).toContain("Running");
+    expect(text()).toContain("This is separate from AI inside Cal.");
+    expect(text()).toContain(WARNING);
+    expect(text()).toContain("separately from Settings > AI");
+    expect(text()).toContain("Stopped");
+    expect(shown()).toEqual([LOCAL]);
+    expect(text()).not.toContain("Claude Desktop");
+    await click(control(LOCAL));
+    expect(text()).toContain("Running");
+    expect(text()).toContain(WARNING);
+    expect(text()).toContain("⌘Z in Cal doesn't undo these");
+    expect(button("Install in Claude Desktop")).toBeDefined();
     // Transcripts come only after summaries.
-    expect(shown().map(([, disabled]) => disabled)).toEqual([false, false, false, true]);
+    expect(shown()).toEqual([LOCAL, "Allow calendar event edits", "Share meeting summaries"]);
     await click(control("Allow calendar event edits"));
     await click(control("Share meeting summaries"));
     await click(control("Share raw meeting transcripts"));
-    expect(shown().every(([checked, disabled]) => checked === "true" && !disabled)).toBe(true);
     expect(callsTo("mcp.setPrefs").map(([, patch]) => patch)).toEqual([
       { enabled: true },
       { allowCalendarWrites: true },
       { allowMeetingSummaries: true },
       { allowMeetingTranscripts: true },
     ]);
-    expect(document.body.textContent).toContain("Cal keeps transcripts on this Mac");
+    expect(text()).toContain("Cal keeps transcripts on this Mac");
+  });
+
+  test("off, what was left allowed still shows and can be turned off first", async () => {
+    mcpState = {
+      ...mcpState,
+      prefs: {
+        enabled: false,
+        allowCalendarWrites: true,
+        allowMeetingSummaries: true,
+        allowMeetingTranscripts: true,
+      },
+    };
+    await section();
+    expect(shown()).toEqual([
+      LOCAL,
+      "Allow calendar event edits",
+      "Share meeting summaries",
+      "Share raw meeting transcripts",
+    ]);
+    expect(text()).toContain("Still allowed, for when you turn this on again");
+    expect(text()).not.toContain("Copy Claude Code command");
+    for (const name of [
+      "Share raw meeting transcripts",
+      "Share meeting summaries",
+      "Allow calendar event edits",
+    ]) {
+      expect(control(name).disabled).toBe(false);
+      await click(control(name));
+      expect(shown()).not.toContain(name);
+    }
+    expect(shown()).toEqual([LOCAL]);
+    expect(mcpState.prefs).toEqual(MCP_PREFS_OFF);
   });
 
   test("says why it couldn't start, and when a change fails", async () => {
@@ -1015,28 +1232,31 @@ describe("Connect AI assistants (MCP)", () => {
         },
       },
     });
-    await section();
+    mcpState = { ...mcpState, prefs: { ...MCP_PREFS_OFF, enabled: true }, status: "running" };
+    await show(ui.createElement(ui.McpSection, { account: SIGNED_IN }));
     await click(button("Copy Claude Code command"));
     expect(copied).toBe("claude mcp add cal -- node '/Cal/cal-mcp.mjs'");
     expect(button("Copied")).toBeDefined();
+    expect(text()).not.toContain("Copy remote command");
+    await click(button("Connect an app"));
     await click(button("Copy remote command"));
     expect(copied).toBe("claude mcp add --transport http cal 'https://cal.convex.site/mcp'");
     await click(button("Copy address"));
     expect(copied).toBe("https://cal.convex.site/mcp");
   });
 
-  test("shows Remote MCP only when it has an address", async () => {
+  test("shows apps away from this Mac only when it has an address", async () => {
     mcpState = { ...mcpState, remote: undefined };
     await section();
-    expect(document.body.textContent).toContain("Enable Local MCP server");
-    expect(document.body.textContent).not.toContain("Remote MCP");
+    expect(text()).toContain("On this Mac");
+    expect(text()).not.toContain("Away from this Mac");
   });
 });
 
-describe("Remote MCP", () => {
-  const SHARE = "Share busy times with Remote MCP";
-  const share = () => one(`button[role=switch][aria-label='${SHARE}']`) as HTMLButtonElement;
-  const section = (account: Account) => show(ui.createElement(ui.AiSection, { account }));
+describe("Settings > Connected apps, away from this Mac", () => {
+  const SHARE = "Share when you're busy";
+  const share = () => one(`button[role=switch][aria-label="${SHARE}"]`) as HTMLButtonElement;
+  const section = (account: Account) => show(ui.createElement(ui.McpSection, { account }));
   const text = () => document.body.textContent ?? "";
   const grant = (clientName: string, clientHost: string): RemoteGrant => ({
     familyId: clientHost,
@@ -1048,27 +1268,62 @@ describe("Remote MCP", () => {
     lastUsedAt: new Date(2026, 9, 28, 12).getTime(),
   });
 
-  test("busy times can't be shared, nor assistants listed, without signing in", async () => {
-    const again = { ...SIGNED_IN, sync: { ...SYNC, needsSignIn: true } };
-    for (const account of [SIGNED_OUT, again]) {
-      await section(account);
-      expect(share().getAttribute("aria-checked")).toBe("false");
-      expect(share().disabled).toBe(true);
-      expect(text()).toContain("Sign in to share busy times");
-      expect(text()).not.toContain("Connected remote assistants");
-    }
+  const EXPIRED = { ...SIGNED_IN, sync: { ...SYNC, needsSignIn: true } };
+  const shares = () => all(`button[role=switch][aria-label="${SHARE}"]`);
+
+  test("without signing in, there is only the way to sign in", async () => {
+    await section(SIGNED_OUT);
+    expect(text()).toContain("Sign in to Cal");
+    expect(shares()).toHaveLength(0);
+    for (const name of ["Connect an app", "Details", "within 15 minutes"])
+      expect(text()).not.toContain(name);
     expect(callsTo("mcp.listOAuthGrants")).toEqual([]);
-    // Sharing can always be ended.
+    await click(button("Sign in…"));
+    expect(ui.ui.get().overlay).toBe("signIn");
+  });
+
+  test("with an expired sign-in, uploads can be cleared but sharing can't be turned on", async () => {
+    await section(EXPIRED);
+    expect(text()).toContain("Your sign-in has expired");
+    for (const name of ["Connect an app", "within 15 minutes"]) expect(text()).not.toContain(name);
+    expect([share().getAttribute("aria-checked"), share().disabled]).toEqual(["false", true]);
+    await click(share());
+    expect(callsTo("mcp.setShareBusySlots")).toEqual([]);
+    // Another Mac may have uploaded some.
+    await click(button("Details"));
+    await click(button("Clear uploaded busy times now"));
+    expect(callsTo("mcp.clearBusySlots")).toEqual([["mcp.clearBusySlots", "ana"]]);
+    expect(callsTo("mcp.listOAuthGrants")).toEqual([]);
+  });
+
+  test("sharing can be ended while the sign-in has expired", async () => {
     mcpState = { ...mcpState, shareBusySlots: true };
-    await ui.act(async () => mcpListener?.(mcpState));
+    await section(EXPIRED);
+    expect(share().disabled).toBe(false);
     await click(share());
     expect(callsTo("mcp.setShareBusySlots")).toEqual([["mcp.setShareBusySlots", false, "ana"]]);
+    expect(share().disabled).toBe(true);
+    // Clearing stays in reach.
+    expect(button("Details")).toBeDefined();
+  });
+
+  test("times still to be deleted, and trouble with them, show whatever the sign-in", async () => {
+    mcpState = { ...mcpState, clearingBusySlots: true, busySlotsError: "Couldn't save it." };
+    for (const account of [SIGNED_OUT, EXPIRED, SIGNED_IN]) {
+      await section(account);
+      expect(text()).toContain("not all deleted yet");
+      expect(button("Details")).toBeDefined();
+      expect(one("[role=alert]").textContent).toBe("Couldn't save it.");
+    }
   });
 
   test("busy times are off until turned on, and can be cleared", async () => {
     await section(SIGNED_IN);
     // Whether or not Local MCP is on.
     expect([share().getAttribute("aria-checked"), share().disabled]).toEqual(["false", false]);
+    expect(text()).toContain("Sends only start and end times");
+    expect(text()).not.toContain("Never titles");
+    await click(button("Details"));
     expect(text()).toContain("only the start and end times");
     expect(text()).toContain("Never titles, notes, attendees or calendar names");
     await click(share());
@@ -1082,6 +1337,7 @@ describe("Remote MCP", () => {
   test("another Mac's times can be cleared without sharing from this one", async () => {
     await section(SIGNED_IN);
     expect(share().getAttribute("aria-checked")).toBe("false");
+    await click(button("Details"));
     await click(button("Clear uploaded busy times now"));
     expect(callsTo("mcp.clearBusySlots")).toEqual([["mcp.clearBusySlots", "ana"]]);
     expect(callsTo("mcp.setShareBusySlots")).toEqual([]);
@@ -1095,6 +1351,7 @@ describe("Remote MCP", () => {
 
   test("says which times are uploaded, and which are left out", async () => {
     await section(SIGNED_IN);
+    await click(button("Details"));
     expect(text()).toContain("for the past 24 hours and next 30 days");
     expect(text()).toContain("All-day, declined and free events are left out");
     expect(text()).toContain("hidden calendars and those you treat as free");
@@ -1106,12 +1363,6 @@ describe("Remote MCP", () => {
     mcpState = { ...mcpState, busySlotsError: "Cal couldn't save your choice." };
     await ui.act(async () => mcpListener?.(mcpState));
     expect(one("[role=alert]").textContent).toBe("Cal couldn't save your choice.");
-  });
-
-  test("says when times are still to be deleted", async () => {
-    mcpState = { ...mcpState, clearingBusySlots: true };
-    await section(SIGNED_IN);
-    expect(text()).toContain("Not all deleted yet");
   });
 
   test("lists the assistants connected, and disconnects one", async () => {
@@ -1135,7 +1386,7 @@ describe("Remote MCP", () => {
     await section(SIGNED_IN);
     await click(button("Disconnect all"));
     expect(callsTo("mcp.revokeAllOAuthGrants")).toEqual([]);
-    await click(button("Disconnect all assistants"));
+    await click(button("Disconnect all apps"));
     // Of the account whose list was on screen.
     expect(callsTo("mcp.revokeAllOAuthGrants")).toEqual([["mcp.revokeAllOAuthGrants", "ana"]]);
     expect(text()).toContain("None are connected");
@@ -1148,7 +1399,7 @@ describe("Remote MCP", () => {
     expect(text()).not.toContain("None are connected");
     mcpRefusal = undefined;
     grants = [grant("Claude", "claude.ai")];
-    await click(button("Refresh connected assistants"));
+    await click(button("Refresh connected apps"));
     expect(text()).toContain("Claude (claude.ai)");
     expect(text()).not.toContain("Couldn't reach Cal's server.");
     mcpRefusal = "Offline.";
@@ -1165,11 +1416,11 @@ describe("Remote MCP", () => {
       return answer.promise;
     };
     // Hiding it cleans up its effects, and showing it runs them again, with its state kept.
-    const section = ui.createElement(ui.AiSection, { account: SIGNED_IN });
+    const section = ui.createElement(ui.McpSection, { account: SIGNED_IN });
     for (const mode of ["visible", "hidden", "visible"] as const)
       await show(ui.createElement(ui.Activity, { mode, children: section }));
     expect(answers).toHaveLength(2);
-    const refresh = () => button("Refresh connected assistants") as HTMLButtonElement;
+    const refresh = () => button("Refresh connected apps") as HTMLButtonElement;
     const [stale, latest] = answers;
     await ui.act(async () => stale?.resolve([grant("Old", "old.example")]));
     expect(text()).not.toContain("Old (old.example)");

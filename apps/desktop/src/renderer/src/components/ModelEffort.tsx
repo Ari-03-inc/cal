@@ -14,7 +14,7 @@ interface ModelEffortProps {
   model: CatalogModel | undefined;
   value: string | undefined;
   onChange: (effort: string | undefined) => void;
-  // What it belongs to, e.g. "Fast model effort".
+  // What it belongs to, e.g. "Meeting notes thinking effort".
   label: string;
   // These three: see ModelPicker.
   contained?: boolean;

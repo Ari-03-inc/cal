@@ -70,7 +70,7 @@ export interface LocalBackendOptions {
 }
 
 const off = (what: string) =>
-  new ToolError("NOT_FOUND", `${what} is turned off in Cal, under Settings > AI.`);
+  new ToolError("NOT_FOUND", `${what} is turned off in Cal, under Settings > Connected apps.`);
 const iso = (ms: number) => toOffsetIso(new Date(ms));
 // Stands for all of them where none can be named.
 const ALL_CALENDARS = "Calendars on this Mac";

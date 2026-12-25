@@ -594,6 +594,30 @@ describe("making notes", () => {
     expect(all("[data-evidence]")).toEqual([]);
   });
 
+  test("a saved model gone from its list: names and uses the one that runs", async () => {
+    const saved = { model: { connectionId: "c", modelId: "retired-1" }, effort: "high" };
+    ai = { ...AI, preferences: { ...AI.preferences, defaults: { smart: saved } } };
+    await open();
+    const shown = () =>
+      one("button[aria-label^='Model for these notes']").getAttribute("aria-label");
+    expect(shown()).toContain(MODEL.displayName);
+    await click("Regenerate");
+    expect(calls.at(-1)).toMatchObject([
+      "summarizeMeeting",
+      meeting().id,
+      { modelRef: { connectionId: "c", modelId: MODEL.modelId }, effort: "" },
+    ]);
+  });
+
+  test("a saved model whose account is gone isn't swapped for another account's", async () => {
+    const saved = { model: { connectionId: "gone", modelId: "retired-1" } };
+    ai = { ...AI, preferences: { ...AI.preferences, defaults: { smart: saved } } };
+    await open();
+    const label = one("button[aria-label^='Model for these notes']").getAttribute("aria-label");
+    expect(label).not.toContain(MODEL.displayName);
+    expect(panel("Summary and decisions").textContent).toContain("Choose a model first.");
+  });
+
   test("with AI off, says what is needed", async () => {
     ai = { ...AI, enabled: false };
     await open();

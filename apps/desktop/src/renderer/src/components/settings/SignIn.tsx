@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { aiErrorMessage } from "../../lib/ai";
-import { Row, RowButton } from "./controls";
+import { Row, RowButton, SubmitButton } from "./controls";
 
 /*
  * Connecting an account that signs in elsewhere: ChatGPT in the browser, or the Claude Code
@@ -16,18 +16,24 @@ export function useSignIn(connect: () => Promise<unknown>) {
   return {
     waiting,
     error,
+    // Resolves with whether it connected.
     start: async () => {
       setWaiting(true);
       setError(null);
       try {
         await connect();
+        return true;
       } catch (reason) {
         if (!isCancelled(reason)) setError(aiErrorMessage(reason));
+        return false;
+      } finally {
+        setWaiting(false);
       }
-      setWaiting(false);
     },
   };
 }
+
+type SignIn = ReturnType<typeof useSignIn>;
 
 export function SignInRow({
   label,
@@ -35,7 +41,9 @@ export function SignInRow({
   action,
   waitingNote,
   disabled,
-  connect,
+  primary,
+  signIn: { waiting, error, start },
+  onConnected,
 }: {
   label: string;
   note: string;
@@ -43,16 +51,26 @@ export function SignInRow({
   action: string;
   waitingNote: string;
   disabled?: boolean;
-  connect: () => Promise<unknown>;
+  // Whether it is what most people here should do.
+  primary?: boolean;
+  // Kept by the caller, so that it outlives the row.
+  signIn: SignIn;
+  onConnected?: () => void;
 }) {
-  const { waiting, error, start } = useSignIn(connect);
+  const connect = async () => {
+    if (await start()) onConnected?.();
+  };
   return (
-    <div className="border-b border-grid">
+    <div className="[&+&]:border-t [&+&]:border-grid">
       <Row label={label} note={waiting ? waitingNote : note}>
         {waiting ? (
           <RowButton onClick={() => void window.cal.ai.cancelConnect()}>Cancel</RowButton>
+        ) : primary ? (
+          <SubmitButton disabled={disabled} onClick={() => void connect()}>
+            {action}
+          </SubmitButton>
         ) : (
-          <RowButton disabled={disabled} onClick={() => void start()}>
+          <RowButton disabled={disabled} onClick={() => void connect()}>
             {action}
           </RowButton>
         )}

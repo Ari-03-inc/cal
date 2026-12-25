@@ -77,7 +77,7 @@ export function QuickEntrySheet({
   const { source } = useCal();
   const { account, device } = useSettings();
   const aiState = useAiState();
-  // For this request only; by default the Fast model.
+  // For this request only; by default the one chosen in Settings.
   const [model, setModel] = useState<ModelRef>();
   const [picking, setPicking] = useState<{ anchor?: PickerAnchor } | null>(null);
   const asking = useAskAi(
@@ -98,10 +98,11 @@ export function QuickEntrySheet({
   const { phase } = asking;
   const reviewing = phase.kind === "proposal";
   const working = phase.kind === "working";
+  // The model that will run. The saved one is named only when nothing can run.
   const modelInUse =
     model ??
-    aiState.preferences.defaults.fast?.model ??
-    resolveModelSelection(aiState, "fast")?.model;
+    resolveModelSelection(aiState, "fast")?.model ??
+    aiState.preferences.defaults.fast?.model;
   const [text, setText] = useState(initialText);
   const entry = parseQuickEntry(text, {
     now: now(),

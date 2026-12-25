@@ -984,6 +984,13 @@ export function useAppCommands(app: AppState, auth: AuthState, requestAccess: ()
         run: () => openSettings("ai"),
       },
       {
+        id: "settings.connectedApps",
+        title: "Connected Apps Settings…",
+        group: "General",
+        aliases: ["mcp", "claude", "chatgpt", "assistants", "connected apps"],
+        run: () => openSettings("connectedApps"),
+      },
+      {
         id: "edit.undo",
         title: "Undo",
         group: "General",

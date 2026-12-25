@@ -78,7 +78,7 @@ export interface CatalogModel extends ModelRef {
   deprecated?: boolean;
 }
 
-// Fast: Quick Entry and simple edits. Smart: planning and questions.
+// Fast: "Ask AI in Quick Entry". Smart: "Meeting notes", on the Mac only.
 export type AiRole = "fast" | "smart";
 
 export interface RoleSelection {
@@ -116,8 +116,8 @@ export interface AiState {
   // Whether this build may use the Claude Code signed in on this Mac. Off in builds that are
   // handed out: Anthropic doesn't allow other apps to offer it.
   claudeAgentEnabled: boolean;
-  // Whether this build may offer "Sign in with ChatGPT". Off in builds that are handed out
-  // until Cal has an open-source license and OpenAI has confirmed it may.
+  // Whether this build may offer "Sign in with ChatGPT". Packaged Mac builds opt in with
+  // MAIN_VITE_ENABLE_CHATGPT_OAUTH=1; always off on iPhone and iPad.
   chatGptOAuthEnabled: boolean;
   // Something to tell whoever made this change; only on the answer to their call.
   notice?: string;

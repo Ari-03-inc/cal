@@ -60,6 +60,7 @@ export type SettingsSection =
   | "account"
   | "ai"
   | "meetings"
+  | "connectedApps"
   | "shortcuts"
   | "about";
 

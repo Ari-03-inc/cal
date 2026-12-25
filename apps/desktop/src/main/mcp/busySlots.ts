@@ -10,7 +10,7 @@ import { type VisibleCalendarsOptions, visibleCalendars } from "./visible";
 
 /*
  * Shares when the user is busy with assistants on Remote MCP, which can't see this Mac's
- * calendars. Off for every account until it turns it on in Settings > AI. Start and end times
+ * calendars. Off for every account until it turns it on in Settings > Connected apps. Start and end times
  * are all that leaves the Mac, and only of events that take up time, in calendars that show.
  *
  * Turning it off deletes what was shared. What each account chose, and whether its times are

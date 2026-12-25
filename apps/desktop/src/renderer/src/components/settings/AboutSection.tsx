@@ -1,7 +1,7 @@
 import icon from "../../../../../../../assets/icon.svg";
 import { RowButton } from "./controls";
 
-const RELEASES = "https://github.com/AritraBonTerra/cal/releases";
+const RELEASES = "https://github.com/Ari-03-inc/cal/releases";
 
 // About: the app's icon, name and version, with update and release-note links.
 export function AboutSection() {

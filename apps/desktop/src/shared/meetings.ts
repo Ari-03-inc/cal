@@ -268,7 +268,7 @@ export interface TranscriptionState extends TranscriptionPrefs {
 
 export interface NotesPrefs {
   // Make notes as soon as a recording is transcribed. That sends the transcript to the
-  // provider of the Smart model, so it is off until the user turns it on.
+  // provider of the Meeting notes model, so it is off until the user turns it on.
   autoSummarize: boolean;
   defaultTemplateId: string;
   // Offer to send a summary to the user's other devices. Off until the user turns it on, and
@@ -289,7 +289,7 @@ export interface NotesState {
 
 export interface SummarizeOptions {
   templateId?: string;
-  // Instead of the Smart model chosen in Settings.
+  // Instead of the Meeting notes model chosen in Settings.
   modelRef?: ModelRef;
   effort?: string;
 }

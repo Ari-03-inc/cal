@@ -224,7 +224,8 @@ export function createAiService({
     const { preferences, cache, ...stored } = store.get();
     const connections = stored.connections.filter((each) => !hidden(each));
     return {
-      enabled: preferences.enabled,
+      // Without an account there is nothing to use, whatever the switch was left at.
+      enabled: preferences.enabled && connections.length > 0,
       connections,
       models: connections.flatMap(({ id }) => cache.models[id] ?? []),
       preferences,
@@ -233,6 +234,20 @@ export function createAiService({
       claudeAgentEnabled: claude.enabled,
       chatGptOAuthEnabled: chatGptOAuth,
     };
+  };
+  // Goes up each time the user sets the switch.
+  let enabledVersion = 0;
+  const noAccounts = () => store.get().connections.every(hidden);
+  // The first account connected turns AI on, saved together with it. Called as connecting
+  // starts, since only someone without an account is told so; what it returns gives the change
+  // to save. An account there at either end, or the switch set meanwhile, leaves it alone.
+  const turningOn = () => {
+    const startedEmpty = noAccounts();
+    const version = enabledVersion;
+    return (): Partial<AiStored> =>
+      startedEmpty && noAccounts() && version === enabledVersion
+        ? { preferences: { ...store.get().preferences, enabled: true } }
+        : {};
   };
   const changed = () => {
     const next = state();
@@ -341,6 +356,7 @@ export function createAiService({
       throw new AiError("provider_error", "Label cannot contain an API key.");
     if (!vault.available()) throw new AiError("vault_unavailable");
     if (disposed) throw new AiError("cancelled");
+    const turnedOn = turningOn();
 
     // Connecting the same key again updates its connection.
     const sameKey = store.get().connections.find((each) => {
@@ -398,6 +414,7 @@ export function createAiService({
           ? connections.map((each) => (each.id === id ? connected : each))
           : [...connections, connected],
         cache: { ...cache, models: { ...cache.models, [id]: models } },
+        ...turnedOn(),
       });
     } catch (error) {
       // Without its connection the key could never be removed.
@@ -412,8 +429,13 @@ export function createAiService({
     return connected;
   }
 
-  // Saves a connection that signs in, in place of what it was, and fetches its models.
-  async function connected(next: AiConnectionPublic, models?: CatalogModel[]) {
+  // Saves a connection that signs in, in place of what it was. Without `models` it fetches
+  // them, but doesn't wait: the account is connected, and there is no more sign-in to cancel.
+  function connected(
+    next: AiConnectionPublic,
+    turnedOn: ReturnType<typeof turningOn>,
+    models?: CatalogModel[],
+  ): AiConnectionPublic {
     const { id } = next;
     const { connections, cache } = store.get();
     store.update({
@@ -421,14 +443,14 @@ export function createAiService({
         ? connections.map((each) => (each.id === id ? next : each))
         : [...connections, next],
       ...(models && { cache: { ...cache, models: { ...cache.models, [id]: models } } }),
+      ...turnedOn(),
     });
     catalog.cancel(id);
-    // The sign-in worked even if the list doesn't come; the connection says so then.
-    if (!models) await refreshOne(id, true);
-    changed();
-    const saved = connection(id);
-    if (!saved) throw new AiError("cancelled");
-    return saved;
+    // Tells the windows of the account and its refresh at once. A list that doesn't come shows
+    // on the connection; one that can't be saved only ends the refresh.
+    if (!models) void refreshModels(id, { force: true }).catch(() => void changed());
+    else changed();
+    return next;
   }
 
   // Signs in with ChatGPT in the browser. With an id, signs that connection in again.
@@ -440,6 +462,7 @@ export function createAiService({
       throw new AiError("provider_error", "This connection doesn't use ChatGPT.");
     if (!vault.available()) throw new AiError("vault_unavailable");
     if (disposed) throw new AiError("cancelled");
+    const turnedOn = turningOn();
     const newId = randomUUID();
     // Throws if the vault can't be read, before anyone signs in: it couldn't be kept.
     const old = parseChatGptSecret(vault.get(renewed?.id ?? newId));
@@ -515,16 +538,19 @@ export function createAiService({
       vault.set(id, JSON.stringify(secret));
       try {
         setHost({ registration: undefined });
-        return await connected({
-          id,
-          provider: "chatgpt",
-          authKind: "chatgpt_plan",
-          label: existing?.label ?? PROVIDER_NAMES.chatgpt,
-          ...(accountLabel && { accountLabel }),
-          status: "ready",
-          modelCount: existing?.modelCount ?? 0,
-          createdAt: existing?.createdAt ?? now(),
-        });
+        return connected(
+          {
+            id,
+            provider: "chatgpt",
+            authKind: "chatgpt_plan",
+            label: existing?.label ?? PROVIDER_NAMES.chatgpt,
+            ...(accountLabel && { accountLabel }),
+            status: "ready",
+            modelCount: existing?.modelCount ?? 0,
+            createdAt: existing?.createdAt ?? now(),
+          },
+          turnedOn,
+        );
       } catch (error) {
         // Without its connection the sign-in could never be removed.
         if (!connection(id)) vault.delete(id);
@@ -538,6 +564,7 @@ export function createAiService({
   async function connectClaudeAgent(): Promise<AiConnectionPublic> {
     if (!claude.enabled) throw notHere("claude_agent");
     if (disposed) throw new AiError("cancelled");
+    const turnedOn = turningOn();
     const existing = store.get().connections.find(({ authKind }) => authKind === "claude_agent");
     const id = existing?.id ?? randomUUID();
     return signingInAs(existing?.id, async (signal) => {
@@ -558,6 +585,7 @@ export function createAiService({
           modelCount: models.length,
           createdAt: existing?.createdAt ?? now(),
         },
+        turnedOn,
         models,
       );
     });
@@ -633,7 +661,7 @@ export function createAiService({
         { connectionId: owner.id },
       );
     if (model) return new AiError("model_not_found", undefined, model);
-    if (!chosen) return new AiError("model_not_found", "Choose a default model in Settings.");
+    if (!chosen) return new AiError("model_not_found", "Choose a model in Settings > AI.");
     return new AiError(
       "model_not_found",
       connection(chosen.connectionId)
@@ -741,6 +769,7 @@ export function createAiService({
     },
     setEnabled(enabled: boolean): AiState {
       checkFlag(enabled, "enabled");
+      enabledVersion++;
       if (!enabled) {
         requests.cancelAll();
         catalog.cancelAll();

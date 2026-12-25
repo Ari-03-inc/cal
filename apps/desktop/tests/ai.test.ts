@@ -242,6 +242,13 @@ describe("the service", () => {
     ...extra,
   });
 
+  // Lists that answer when told to, in the order they were asked for.
+  function heldLists(world: ReturnType<typeof setup>["world"]) {
+    const answers: ((response: Response) => void)[] = [];
+    world.list = () => new Promise((resolve) => answers.push(resolve));
+    return answers;
+  }
+
   test("connects a key by listing its models, and never shows it", async () => {
     const { ai, world, launch } = setup();
     const connected = await connect(ai, `  ${KEY}\n`);
@@ -295,6 +302,63 @@ describe("the service", () => {
     expect(ai.state().models).toHaveLength(4);
   });
 
+  test("the first account turns AI on; later ones and the same one again leave it alone", async () => {
+    const { ai, world, launch } = setup();
+    world.list = async () => new Response(null, { status: 401 });
+    await rejection(connect(ai));
+    expect(ai.state().enabled).toBe(false);
+    world.list = async () => listing();
+    const { id } = await connect(ai);
+    expect([ai.state().enabled, launch().state().enabled]).toEqual([true, true]);
+    ai.setEnabled(false);
+    await connect(ai);
+    const other = await connect(ai, OTHER_KEY);
+    expect(ai.state().connections).toHaveLength(2);
+    expect(ai.state().enabled).toBe(false);
+    // With none left, the next one is the first again.
+    await ai.disconnect(id);
+    await ai.disconnect(other.id);
+    expect(ai.state().enabled).toBe(false);
+    await connect(ai);
+    expect(ai.state().enabled).toBe(true);
+  });
+
+  test("a second account started with AI off leaves it off, though the first is gone", async () => {
+    const { ai, world, launch } = setup();
+    const { id } = await connect(ai);
+    ai.setEnabled(false);
+    const [answers, adding] = [heldLists(world), connect(ai, OTHER_KEY)];
+    await ai.disconnect(id);
+    answers[0]?.(listing());
+    const added = await adding;
+    for (const service of [ai, launch()])
+      expect(service.state()).toMatchObject({ enabled: false, connections: [{ id: added.id }] });
+  });
+
+  test("nor does a first account undo AI being turned off meanwhile", async () => {
+    const { ai, world } = setup();
+    const [answers, adding] = [heldLists(world), connect(ai)];
+    ai.setEnabled(false);
+    answers[0]?.(listing());
+    await adding;
+    expect(ai.state().connections).toHaveLength(1);
+    expect(ai.state().enabled).toBe(false);
+  });
+
+  test("without an account AI is off, whatever the switch was left at", async () => {
+    const { ai, world, launch } = setup();
+    ai.setEnabled(true);
+    expect([ai.state().enabled, launch().state().enabled]).toEqual([false, false]);
+    const { id } = await connect(ai);
+    expect(ai.state().enabled).toBe(true);
+    expect((await ai.disconnect(id)).enabled).toBe(false);
+    expect(world.states.at(-1)?.enabled).toBe(false);
+    await connect(ai);
+    expect(ai.state().enabled).toBe(true);
+    expect((await ai.clearAllConnections()).enabled).toBe(false);
+    expect(launch().state().enabled).toBe(false);
+  });
+
   test("disconnecting removes the key, models and favorites, and stops its requests", async () => {
     const { ai, world, launch } = setup();
     const { id } = await connect(ai);
@@ -335,7 +399,7 @@ describe("the service", () => {
     // Two accounts and no choice between them.
     expect(await rejection(ai.run(ask("a")))).toMatchObject({
       code: "model_not_found",
-      message: "Choose a default model in Settings.",
+      message: "Choose a model in Settings > AI.",
     });
     ai.setDefaultModel("fast", { connectionId: id, modelId: "gpt-6-luna" });
     ai.toggleFavorite(opus);
@@ -613,6 +677,7 @@ describe("the service", () => {
   test("refreshes lists 6 hours old, only while AI is on unless asked", async () => {
     const { ai, world } = setup();
     await connect(ai);
+    ai.setEnabled(false);
     const requests = () => world.sent.length;
     world.now += CATALOG_TTL_MS;
     await ai.refreshModels();
@@ -776,13 +841,6 @@ describe("the service", () => {
     });
     expect(readdirSync(dir)).toEqual(["ai-state.json"]);
   });
-
-  // Lists that answer when told to, in the order they were asked for.
-  function heldLists(world: ReturnType<typeof setup>["world"]) {
-    const answers: ((response: Response) => void)[] = [];
-    world.list = () => new Promise((resolve) => answers.push(resolve));
-    return answers;
-  }
 
   test("connecting one key twice at once makes one connection", async () => {
     const { ai, world } = setup();

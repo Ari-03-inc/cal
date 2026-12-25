@@ -63,3 +63,37 @@ export function resolveModelSelection(
   const favorite = favorites.map(find).find((model) => model !== undefined);
   return select(favorite ?? first(models));
 }
+
+// What settings show for a role, in step with what `resolveModelSelection` would run.
+export type RoleChoice =
+  // The user's own choice. `model` is missing while its connection's list is.
+  | { kind: "saved"; ref: ModelRef; model?: CatalogModel; effort?: string }
+  // The saved model is gone from its account's list, so another one of that account runs.
+  // `ref` and `model` are the one that runs; the saved choice stays, in case it comes back.
+  | { kind: "fallback"; ref: ModelRef; model: CatalogModel; effort?: string }
+  // Nothing saved, and a single account to run on: what Cal takes from it.
+  | { kind: "auto"; ref: ModelRef; model: CatalogModel; effort?: string }
+  // The chosen model's account is gone or signed out. Nothing takes its place.
+  | { kind: "disconnected"; ref: ModelRef }
+  // Several accounts and no choice between them.
+  | { kind: "undecided" }
+  // No account, or the only one has no model to offer right now.
+  | { kind: "unavailable" };
+
+export function roleChoice(
+  state: Pick<AiState, "connections" | "models" | "preferences">,
+  role: AiRole,
+): RoleChoice {
+  const saved = state.preferences.defaults[role];
+  const runs = resolveModelSelection(state, role);
+  if (saved) {
+    const { model: ref, effort } = saved;
+    const owner = state.connections.find(({ id }) => id === ref.connectionId);
+    if (!owner || !usable(owner)) return { kind: "disconnected", ref };
+    if (runs && !sameModelRef(runs.model, ref))
+      return { kind: "fallback", ref: runs.model, ...runs };
+    return { kind: "saved", ref, model: runs?.model, effort };
+  }
+  if (state.connections.length > 1) return { kind: "undecided" };
+  return runs ? { kind: "auto", ref: runs.model, ...runs } : { kind: "unavailable" };
+}

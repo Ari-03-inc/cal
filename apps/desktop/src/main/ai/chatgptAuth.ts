@@ -17,8 +17,8 @@ const JWKS_URL = `${ISSUER}/.well-known/jwks.json`;
 const RESOURCE = "https://api.openai.com/v1";
 const CALLBACK_PATH = "/auth/callback";
 
-// Whether this build may offer the sign-in. A packaged one is handed out, so it has to be
-// built for it: Cal still needs an open-source license and OpenAI's go-ahead.
+// Whether this build may offer the sign-in. A packaged one has to opt in by being built with
+// MAIN_VITE_ENABLE_CHATGPT_OAUTH=1, as the release workflow does.
 export const chatGptOAuthAllowed = (packaged: boolean) =>
   !packaged || import.meta.env?.MAIN_VITE_ENABLE_CHATGPT_OAUTH === "1";
 

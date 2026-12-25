@@ -52,7 +52,7 @@ interface ModelPickerSheetProps {
   visible: boolean;
   // Without one, the card is in the middle of the window.
   anchor?: PickerAnchor;
-  // What the choice is for, e.g. "Fast Model".
+  // What the choice is for, e.g. "Ask AI in Quick Entry".
   title: string;
   value: ModelRef | undefined;
   onChoose: (model: CatalogModel) => void;

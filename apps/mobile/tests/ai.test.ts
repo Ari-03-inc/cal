@@ -170,13 +170,71 @@ describe("connections", () => {
     expect(JSON.stringify(ai.state())).not.toContain(KEY);
     // And it is all there the next time the app starts.
     expect(launch().state()).toMatchObject({
-      enabled: false,
+      enabled: true,
       connections: [{ id: "id-1", modelCount: 2 }],
       models: [{ modelId: "gpt-6.3-astra" }, { modelId: "gpt-6.1-sol" }],
     });
     // The same key again is the same connection.
     await ai.connectApiKey({ provider: "openai", apiKey: KEY, label: "Work" });
     expect(ai.state().connections.map(({ id, label }) => [id, label])).toEqual([["id-1", "Work"]]);
+  });
+
+  test("the first key turns AI on; later ones and the same one again leave it alone", async () => {
+    const ai = launch();
+    const first = await ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    expect(ai.state().enabled).toBe(true);
+    ai.setEnabled(false);
+    await ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    const second = await ai.connectApiKey({ provider: "openai", apiKey: OTHER_KEY });
+    expect(ai.state().connections).toHaveLength(2);
+    expect(ai.state().enabled).toBe(false);
+    await ai.disconnect(first.id);
+    await ai.disconnect(second.id);
+    await ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    expect(ai.state().enabled).toBe(true);
+  });
+
+  // Lists that answer when told to.
+  function heldList() {
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    respond = () => promise;
+    return () => resolve(models("gpt-6.1-sol"));
+  }
+
+  test("a second account started with AI off leaves it off, though the first is gone", async () => {
+    const ai = launch();
+    const { id } = await ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    ai.setEnabled(false);
+    const answer = heldList();
+    const adding = ai.connectApiKey({ provider: "openai", apiKey: OTHER_KEY });
+    await ai.disconnect(id);
+    answer();
+    const added = await adding;
+    for (const service of [ai, launch()])
+      expect(service.state()).toMatchObject({ enabled: false, connections: [{ id: added.id }] });
+  });
+
+  test("nor does a first account undo AI being turned off meanwhile", async () => {
+    const ai = launch();
+    const answer = heldList();
+    const adding = ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    ai.setEnabled(false);
+    answer();
+    await adding;
+    expect(ai.state().connections).toHaveLength(1);
+    expect(ai.state().enabled).toBe(false);
+  });
+
+  test("without an account AI is off, whatever the switch was left at", async () => {
+    const ai = launch();
+    ai.setEnabled(true);
+    expect([ai.state().enabled, launch().state().enabled]).toEqual([false, false]);
+    const { id } = await ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    expect(ai.state().enabled).toBe(true);
+    expect((await ai.disconnect(id)).enabled).toBe(false);
+    await ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    expect(ai.state().enabled).toBe(true);
+    expect((await ai.clearAllConnections()).enabled).toBe(false);
   });
 
   test("a refused key, or a label with a key in it, leaves nothing behind", async () => {
@@ -218,7 +276,7 @@ describe("connections", () => {
     expect(requests).toEqual([]);
     await ai.clearAllConnections();
     expect(items.size).toBe(0);
-    expect(ai.state()).toMatchObject({ connections: [], models: [], enabled: true });
+    expect(ai.state()).toMatchObject({ connections: [], models: [], enabled: false });
     expect(ai.state().preferences.defaults).toEqual({});
   });
 
@@ -498,6 +556,7 @@ describe("while AI is off", () => {
   test("only what the user asks for contacts a provider", async () => {
     const ai = launch();
     const { id } = await ai.connectApiKey({ provider: "openai", apiKey: KEY });
+    ai.setEnabled(false);
     ai.clearCache();
     requests = [];
     await ai.refreshModels();

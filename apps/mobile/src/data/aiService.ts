@@ -130,7 +130,8 @@ export function createAiService({
   const read = (): AiState => {
     const { preferences, connections, cache } = store.get();
     return {
-      enabled: preferences.enabled,
+      // Without an account there is nothing to use, whatever the switch was left at.
+      enabled: preferences.enabled && connections.length > 0,
       connections,
       models: connections.flatMap(({ id }) => cachedModels(cache.models, id) ?? []),
       preferences,
@@ -155,6 +156,8 @@ export function createAiService({
     changed();
   });
 
+  // Goes up each time the user sets the switch.
+  let enabledVersion = 0;
   const setPreferences = (patch: Partial<AiPreferences>) => {
     store.update({ preferences: { ...store.get().preferences, ...patch } });
     return changed();
@@ -260,6 +263,9 @@ export function createAiService({
     const adapter = byokAdapter(provider);
     if (!adapter) throw new AiError("provider_error", "Cal can't connect to this provider.");
     if (removals.size > 0) throw beingRemoved();
+    // Only someone without an account is told that connecting turns AI on.
+    const startedEmpty = store.get().connections.length === 0;
+    const version = enabledVersion;
     const apiKey = input.apiKey.trim();
     // Anything else can't go in a header.
     if (!/^[\x21-\x7e]+$/.test(apiKey)) throw new AiError("auth_invalid");
@@ -321,13 +327,18 @@ export function createAiService({
         createdAt: existing?.createdAt ?? now(),
       };
       vault.set(id, { provider, authKind: connected.authKind, apiKey });
-      const { connections, cache } = store.get();
+      const { connections, cache, preferences } = store.get();
       try {
         store.update({
           connections: existing
             ? connections.map((each) => (each.id === id ? connected : each))
             : [...connections, connected],
           cache: { ...cache, models: { ...cache.models, [id]: models } },
+          // The first account connected turns AI on, saved together with it. An account there
+          // when this started or now, or the switch set meanwhile, leaves it alone.
+          ...(startedEmpty &&
+            connections.length === 0 &&
+            version === enabledVersion && { preferences: { ...preferences, enabled: true } }),
         });
       } catch (error) {
         // Without its connection the key could never be removed.
@@ -409,7 +420,7 @@ export function createAiService({
   function noModel({ role, model }: AiRunRequest): AiError {
     if (model) return new AiError("model_not_found", undefined, model);
     const chosen = store.get().preferences.defaults[role]?.model;
-    if (!chosen) return new AiError("model_not_found", "Choose a default model in Settings.");
+    if (!chosen) return new AiError("model_not_found", "Choose a model in Settings > AI.");
     return new AiError(
       "model_not_found",
       connection(chosen.connectionId)
@@ -506,6 +517,7 @@ export function createAiService({
       };
     },
     setEnabled(enabled: boolean): AiState {
+      enabledVersion++;
       if (!enabled) {
         for (const request of requests.values()) request.abort.abort();
         catalog.cancelAll();

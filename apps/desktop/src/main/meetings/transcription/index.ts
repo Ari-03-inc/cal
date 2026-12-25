@@ -169,7 +169,7 @@ export function createTranscription({
           case "ready":
             return { available: true };
           case "disabled":
-            return { available: false, reason: "Turn on AI features in Settings > AI." };
+            return { available: false, reason: "Turn on AI in Settings > AI." };
           case "missing":
             return {
               available: false,

@@ -93,6 +93,8 @@ jobs:
           APPLE_API_KEY: ${{ runner.temp }}/asc.p8
           APPLE_API_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          # Offers "Sign in with ChatGPT" in the packaged app (src/main/ai/chatgptAuth.ts).
+          MAIN_VITE_ENABLE_CHATGPT_OAUTH: "1"
         # Only the Swift helpers are built here: scripts/prepare.ts also patches the dev
         # Electron.app, which packaging doesn't use (electron-builder fetches its own).
         # Never publishes: electron-builder uploads the DMG and the zip in parallel,

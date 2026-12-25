@@ -30,7 +30,7 @@ import {
  */
 
 const NOT_RUNNING =
-  "Cal is not running or Local MCP is turned off. Open Cal -> Settings -> AI -> Local MCP.";
+  'Cal is not running or Local MCP is turned off. Open Cal -> Settings -> Connected apps and turn on "Let apps on this Mac use Cal".';
 const CUT_OFF =
   "Cal closed the connection before it answered. If this was a change, check whether it was made before trying again.";
 // Answers can be longer than requests, but not without end.

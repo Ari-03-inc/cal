@@ -33,7 +33,7 @@ const MESSAGES: Record<AiErrorCode, string> = {
   cancelled: "Cancelled.",
   invalid_output: "The model's answer couldn't be read.",
   vault_unavailable: "This device can't store keys securely right now.",
-  disabled: "AI features are turned off.",
+  disabled: "AI in Cal is off. Turn it on in Settings > AI.",
   provider_error: "The provider had a problem with this request.",
 };
 

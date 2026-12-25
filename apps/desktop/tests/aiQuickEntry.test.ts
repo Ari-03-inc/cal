@@ -357,6 +357,46 @@ describe("Quick Entry", () => {
     expect(runs[0]?.request).toMatchObject({ model: { connectionId: "a", modelId: "beta" } });
   });
 
+  const savedModel = (modelId: string, over: Partial<AiState> = {}): AiState => ({
+    ...on,
+    preferences: {
+      ...on.preferences,
+      defaults: { fast: { model: { connectionId: "a", modelId }, effort: "high" } },
+    },
+    ...over,
+  });
+  const shownModel = () => button("Model for this request").getAttribute("aria-label");
+
+  test("a saved model gone from its list: names the one that runs, with its effort", async () => {
+    ai = savedModel("retired-1");
+    await quickEntry();
+    expect(shownModel()).toBe("Model for this request: Alpha, API key");
+    // The saved effort was for the model that is gone.
+    expect(button("Effort for this request").getAttribute("aria-label")).toBe(
+      "Effort for this request: Auto",
+    );
+    // This request's own choice still comes first.
+    await click("Model for this request");
+    await ui.act(async () => document.querySelector<HTMLElement>("[title=beta]")?.click());
+    expect(shownModel()).toBe("Model for this request: Beta, API key");
+  });
+
+  test("with nothing to run in its place, the saved model stays named", async () => {
+    ai = savedModel("retired-1", { models: [] });
+    await quickEntry();
+    expect(shownModel()).toContain("Retired 1");
+  });
+
+  test("a saved model whose account is gone never becomes another account's", async () => {
+    ai = savedModel("alpha", {
+      connections: on.connections.map((each) => ({ ...each, id: "b" })),
+      models: MODELS.map((each) => ({ ...each, connectionId: "b" })),
+    });
+    await quickEntry();
+    expect(shownModel()).not.toContain("API key");
+    expect(() => button("Effort for this request")).toThrow();
+  });
+
   test("a question is shown, and there is nothing to apply", async () => {
     await quickEntry();
     await type("move it");

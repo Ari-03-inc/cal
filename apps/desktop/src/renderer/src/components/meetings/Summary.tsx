@@ -147,7 +147,8 @@ function Making({
           <>
             <ModelPicker
               state={ai}
-              value={override.model ?? ai.preferences.defaults.smart?.model ?? selection?.model}
+              // The model that will run. The saved one is named only when nothing can run.
+              value={override.model ?? selection?.model ?? ai.preferences.defaults.smart?.model}
               onChange={({ connectionId, modelId }) =>
                 setOverride({ ...override, model: { connectionId, modelId } })
               }
@@ -188,7 +189,9 @@ function Making({
           )}
           {ai && !ai.enabled ? (
             <div className="flex items-center gap-2">
-              <p className="flex-1 text-small text-ink-3">Making notes needs AI features.</p>
+              <p className="flex-1 text-small text-ink-3">
+                Making notes needs AI to be set up and turned on.
+              </p>
               <RowButton onClick={() => openSettings("ai")}>Open AI settings</RowButton>
             </div>
           ) : (

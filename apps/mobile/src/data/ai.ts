@@ -8,7 +8,7 @@ import { fixture } from "./cal";
 
 /*
  * The app's AI service, created once. Keys go in the Keychain and everything else in this
- * device's own database, apart from the synced one. Off until turned on in Settings > AI.
+ * device's own database, apart from the synced one. Off until the first account is connected in Settings > AI.
  */
 
 function deviceStorage(): TextStorage {

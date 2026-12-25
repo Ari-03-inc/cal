@@ -6,6 +6,7 @@ import {
   modelKey,
   normalizeEffort,
   resolveModelSelection,
+  roleChoice,
   sameModelRef,
   searchModels,
 } from "../src";
@@ -39,6 +40,43 @@ test("normalizeEffort drops levels the model doesn't take", () => {
   expect(normalizeEffort(astra, "ludicrous")).toBeUndefined();
   expect(normalizeEffort(astra, undefined)).toBeUndefined();
   expect(normalizeEffort(model("work", "gpt-9"), "high")).toBeUndefined();
+});
+
+describe("roleChoice", () => {
+  const alone = { ...state(), connections: [work], models: [astra, luna] };
+  const saved = (model: { connectionId: string; modelId: string }) => ({
+    fast: { model, effort: "low" },
+  });
+
+  test("one account: what would run, and that nobody chose it", () => {
+    expect(roleChoice(alone, "fast")).toEqual({ kind: "auto", ref: luna, model: luna });
+    expect(roleChoice({ ...alone, models: [] }, "fast")).toEqual({ kind: "unavailable" });
+  });
+
+  test("two accounts: undecided, even with a favorite", () => {
+    expect(roleChoice(state({ favorites: [opus] }), "fast")).toEqual({ kind: "undecided" });
+  });
+
+  test("a saved choice stays, its list or its account gone", () => {
+    const { connectionId, modelId } = astra;
+    const choice = { ref: { connectionId, modelId }, effort: "low" };
+    const from = state({ defaults: saved(choice.ref) });
+    expect(roleChoice(from, "fast")).toEqual({ kind: "saved", ...choice, model: astra });
+    expect(roleChoice({ ...from, models: [] }, "fast")).toEqual({ kind: "saved", ...choice });
+    // Gone from a list that is there: what runs instead, on the same account.
+    const without = { ...from, models: [luna, opus] };
+    expect(roleChoice(without, "fast")).toEqual({ kind: "fallback", ref: luna, model: luna });
+    expect(resolveModelSelection(without, "fast")?.model).toBe(luna);
+    // Nothing runs when all that is left is on its way out.
+    const old = { ...from, models: [{ ...luna, deprecated: true }, opus] };
+    expect(roleChoice(old, "fast")).toEqual({ kind: "saved", ...choice });
+    expect(resolveModelSelection(old, "fast")).toBeUndefined();
+    // Not even with one other account left to run on.
+    const disconnected = { kind: "disconnected", ref: choice.ref } as const;
+    expect(roleChoice({ ...from, connections: [claude] }, "fast")).toEqual(disconnected);
+    const expired = { ...work, status: "expired" as const };
+    expect(roleChoice({ ...from, connections: [expired] }, "fast")).toEqual(disconnected);
+  });
 });
 
 describe("resolveModelSelection", () => {

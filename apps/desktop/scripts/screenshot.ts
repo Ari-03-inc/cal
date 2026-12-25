@@ -51,6 +51,14 @@ for (const scene of scenes.filter((each) => !wanted.length || wanted.includes(ea
     await page.waitForTimeout(120);
   }
   if (scene.click) await page.click(scene.click);
+  // Newer than what the window asked for as it opened, so that has to have come.
+  if (scene.sends) await page.waitForTimeout(200);
+  for (const [channel, value] of scene.sends ?? [])
+    await app.evaluate(
+      ({ BrowserWindow }, sent) =>
+        BrowserWindow.getAllWindows()[0]?.webContents.send(sent.channel, sent.value),
+      { channel, value },
+    );
   for (const step of scene.steps ?? []) {
     if ("press" in step) await page.keyboard.press(step.press);
     else if ("type" in step) await page.keyboard.type(step.type, { delay: 10 });

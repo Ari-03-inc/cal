@@ -19,7 +19,7 @@ export const manifest = {
   version,
   description: "Your calendar, to-dos and habits, from the Cal app on this Mac",
   long_description:
-    "Lets Claude read your schedule, plan your to-dos into free time and make changes you agree to. Cal must be open, with Local MCP turned on in Settings > AI.",
+    'Lets Claude read your schedule, plan your to-dos into free time and make changes you agree to. Cal must be open, with "Let apps on this Mac use Cal" turned on in Settings > Connected apps.',
   author: { name: desktop.author },
   icon: "icon.png",
   server: {

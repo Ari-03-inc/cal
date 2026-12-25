@@ -121,6 +121,14 @@ export const providerName = (provider: ProviderId) => PROVIDER_NAMES[provider];
 // Who pays: the user's subscription, or the account behind an API key.
 export const authBadge = (authKind: AuthKind) => (authKind === "api_key" ? "API key" : "Plan");
 
+// The same where accounts are listed, in full.
+export const accountBadge = (authKind: AuthKind) =>
+  authKind === "chatgpt_plan"
+    ? "ChatGPT plan"
+    : authKind === "claude_agent"
+      ? "Claude plan"
+      : "API key";
+
 // "OpenAI", or "OpenAI · Work" once it has a label of its own.
 export function connectionName({ provider, label }: AiConnectionPublic): string {
   const name = providerName(provider);

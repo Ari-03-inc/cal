@@ -1,7 +1,8 @@
 import { type AiConnectionPublic, type AiState, type CatalogModel, searchModels } from "@cal/ai";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
 import {
+  accountBadge,
   aiActions,
   aiErrorMessage,
   connectionAccount,
@@ -11,15 +12,13 @@ import {
   modelCountText,
   refreshedText,
 } from "../../lib/ai";
-import { AuthTag, FavoriteButton, ProviderGlyph, Tag } from "../ModelPicker";
-import { IconButton } from "../ui";
+import { FavoriteButton, ProviderGlyph, Tag } from "../ModelPicker";
 import { ConfirmButton, RowButton } from "./controls";
 import { useSignIn } from "./SignIn";
 
 /*
- * One saved connection in Settings > AI: whose it is and who pays, how it's doing, and,
- * opened up, the models it offers. Every kind of connection looks the same here; only its
- * badge says whether it runs on a plan or an API key.
+ * One saved connection in Settings > AI: whose it is, who pays, and anything wrong with it.
+ * Opened up, it has the models it offers, and refreshing and disconnecting it.
  */
 
 const CHATGPT_USAGE = "https://chatgpt.com/settings/usage";
@@ -44,13 +43,13 @@ export function AiConnection({
   );
   return (
     <div data-connection={connection.id} className="[&+&]:border-t [&+&]:border-grid">
-      <div className="flex min-h-11 items-center gap-1 py-1.5 pr-3 pl-1.5">
+      <div className="flex min-h-11 items-center gap-2 py-1.5 pr-3 pl-1.5">
         <button
           type="button"
           aria-expanded={open}
           aria-controls={id}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 text-left hover:bg-hover"
+          className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left text-body text-ink hover:bg-hover"
         >
           <ChevronRight
             size={12}
@@ -59,25 +58,27 @@ export function AiConnection({
             className={`shrink-0 text-ink-3 ${open ? "rotate-90" : ""}`}
           />
           <ProviderGlyph provider={connection.provider} />
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5 text-body text-ink">
-              <span className="truncate">{name}</span>
-              <AuthTag authKind={connection.authKind} />
-              <span className="truncate text-small text-ink-3 tnum">
-                {connectionAccount(connection)}
-              </span>
-              {status !== "ready" && (
-                <span className="shrink-0 rounded-full px-1.5 text-caption font-medium text-danger shadow-[inset_0_0_0_1px_currentColor]">
-                  {STATUS[status]}
-                </span>
-              )}
-            </span>
-            <span className="block truncate text-small text-ink-3 tnum">
-              {modelCountText(connection.modelCount)} ·{" "}
-              {refreshing ? "Refreshing…" : refreshedText(connection.lastRefreshedAt)}
-            </span>
+          <span className="truncate">{name}</span>
+          <span className="truncate text-small text-ink-3 tnum">
+            {connectionAccount(connection)}
           </span>
+          <Tag>{accountBadge(connection.authKind)}</Tag>
+          {status !== "ready" && (
+            <span className="shrink-0 rounded-full px-1.5 text-caption font-medium text-danger shadow-[inset_0_0_0_1px_currentColor]">
+              {STATUS[status]}
+            </span>
+          )}
         </button>
+        {chatGpt && (
+          <a
+            href={CHATGPT_USAGE}
+            target="_blank"
+            rel="noreferrer"
+            className="shrink-0 text-small text-accent hover:underline"
+          >
+            Manage usage
+          </a>
+        )}
         {signIn.waiting ? (
           <RowButton onClick={() => void window.cal.ai.cancelConnect()}>Cancel sign-in</RowButton>
         ) : (
@@ -87,34 +88,10 @@ export function AiConnection({
             <RowButton onClick={() => void signIn.start()}>Reconnect</RowButton>
           )
         )}
-        <IconButton
-          label={`Refresh ${name}`}
-          disabled={refreshing}
-          onClick={() => void aiActions.refresh(connection.id)}
-        >
-          <RefreshCw
-            size={14}
-            strokeWidth={1.5}
-            absoluteStrokeWidth
-            className={refreshing ? "motion-safe:animate-spin" : ""}
-          />
-        </IconButton>
-        <ConfirmButton
-          label="Disconnect"
-          onConfirm={() => void aiActions.disconnect(connection.id)}
-        />
       </div>
-      {chatGpt && (status !== "expired" || signIn.waiting) && (
-        <p className="px-3 pb-2 text-small text-ink-3">
-          {signIn.waiting ? "Finish signing in in your browser" : "Using ChatGPT plan"} ·{" "}
-          <a
-            href={CHATGPT_USAGE}
-            target="_blank"
-            rel="noreferrer"
-            className="text-accent hover:underline"
-          >
-            Manage usage
-          </a>
+      {signIn.waiting && (
+        <p role="status" className="px-3 pb-2 text-small text-ink-3">
+          {chatGpt ? "Finish signing in in your browser" : "Asking Claude Code who is signed in"}
         </p>
       )}
       {signIn.error && (
@@ -131,6 +108,23 @@ export function AiConnection({
       )}
       {open && (
         <div id={id} className="border-t border-grid">
+          <div className="flex min-h-11 items-center gap-2 border-b border-grid px-3">
+            <span className="flex-1 text-small text-ink-3 tnum">
+              {modelCountText(connection.modelCount)} ·{" "}
+              {refreshing ? "Refreshing…" : refreshedText(connection.lastRefreshedAt)}
+            </span>
+            <RowButton
+              label={`Refresh ${name}`}
+              disabled={refreshing}
+              onClick={() => void aiActions.refresh(connection.id)}
+            >
+              Refresh
+            </RowButton>
+            <ConfirmButton
+              label="Disconnect"
+              onConfirm={() => void aiActions.disconnect(connection.id)}
+            />
+          </div>
           <Models state={state} connection={connection} />
         </div>
       )}

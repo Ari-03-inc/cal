@@ -28,7 +28,7 @@ import { parseNotesSettings } from "./input";
 import type { MeetingJob, MeetingStore, SummaryRequest } from "./store";
 
 /*
- * Turns transcripts into notes with the user's Smart model, and keeps the templates and
+ * Turns transcripts into notes with the user's Meeting notes model, and keeps the templates and
  * preferences for that. It works through its own jobs in meetings.sqlite, apart from the
  * transcription worker, so with AI off, out of credit or slow, recordings are transcribed all
  * the same.
@@ -62,8 +62,8 @@ const TRANSIENT = new Set([
   "invalid_output",
 ]);
 
-const AI_OFF = "Turn on AI features in Settings > AI.";
-const NO_MODEL = "Choose a Smart model in Settings > AI.";
+const AI_OFF = "Set up AI, or turn it on, in Settings > AI.";
+const NO_MODEL = "Choose a model for Meeting notes in Settings > AI.";
 const STOPPED = "The model's connection was closed before the notes were done.";
 const NO_TRANSCRIPT = "This meeting has no transcript to make notes from.";
 
