@@ -2,6 +2,7 @@ import { type AccountSettings, type DeviceSettings, useSettings } from "@cal/app
 import { addDays, type DayKey, fromDayKey, toOffsetIso, weekday } from "@cal/domain";
 import { useEffect, useRef } from "react";
 import { useToday } from "./clock";
+import { dockDateLabel, drawDockIcons } from "./dockIcon";
 import { openEdit } from "./events";
 import { eventRecording, meetingsActions } from "./meetings";
 import { usesHour12 } from "./time";
@@ -94,55 +95,18 @@ export function useReveal(gridToday: DayKey, showWeekends: boolean, zone: string
   );
 }
 
-const SIZE = 512;
-// The Dock's icons sit inside a margin, as the app's own does.
-const INSET = 52;
-const weekdayName = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-
-// Cal's icon as a PNG data URL: `top` small over `main`, or `main` alone, in white.
-function drawIcon(main: string, top?: string) {
-  const canvas = document.createElement("canvas");
-  canvas.width = SIZE;
-  canvas.height = SIZE;
-  const draw = canvas.getContext("2d");
-  if (!draw) return undefined;
-  const side = SIZE - INSET * 2;
-  draw.fillStyle = "#d97706";
-  draw.beginPath();
-  draw.roundRect(INSET, INSET, side, side, side * 0.22);
-  draw.fill();
-  draw.fillStyle = "#ffffff";
-  draw.textAlign = "center";
-  draw.textBaseline = "alphabetic";
-  if (top === undefined) {
-    draw.font = "600 204px system-ui";
-    draw.fillText(main, SIZE / 2, SIZE / 2 + 72);
-  } else {
-    draw.font = "600 72px system-ui";
-    draw.fillText(top, SIZE / 2, 182);
-    draw.font = "600 220px system-ui";
-    draw.fillText(main, SIZE / 2, 386);
-  }
-  return canvas.toDataURL("image/png");
-}
-
 /**
- * Keeps today's date on the Dock icon while the setting is on; turning it off puts the
- * plain icon back. Every window has one, so the hidden Quick Entry panel turns the date
- * over at midnight when no other window is open.
+ * Draws the Dock icon (lib/dockIcon.ts) in both modes, for main to show the one that
+ * suits the theme: with today's date while the setting is on, plain when it is off. Every
+ * window has one, so the hidden Quick Entry panel turns the date over at midnight when no
+ * other window is open.
  */
 export function DockDate() {
   const { dockDate } = useSettings().device;
   const today = useToday();
-  const drawn = useRef(false);
   useEffect(() => {
-    if (!dockDate && !drawn.current) return;
-    const date = fromDayKey(today);
-    const icon = dockDate
-      ? drawIcon(String(date.getDate()), weekdayName.format(date).toUpperCase())
-      : drawIcon("C");
-    if (icon) void window.cal.setDockIcon(icon);
-    drawn.current = dockDate;
+    const icons = drawDockIcons(dockDate ? dockDateLabel(fromDayKey(today)) : undefined);
+    if (icons) void window.cal.setDockIcon(icons);
   }, [dockDate, today]);
   return null;
 }

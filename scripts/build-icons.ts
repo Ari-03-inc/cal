@@ -1,9 +1,9 @@
 /*
  * Regenerates Cal's static app icons across Mac, iOS, and the root SVG from one
  * Option C design: an amber-to-orange calendar tile ("31") with twin binder pills,
- * a subtle bottom page edge, a thin rim, and an adaptive header bar (dark in Light
- * Mode, white in Dark Mode). The live Dock / Cmd-Tab weekday+date icon in
- * `apps/desktop/src/renderer/src/lib/desk.ts` is kept separate.
+ * a subtle bottom page edge, a thin rim, and a header bar that blends with the mode (white
+ * in Light Mode, dark in Dark Mode). While the Mac app runs, its Dock icon is drawn by
+ * `apps/desktop/src/renderer/src/lib/dockIcon.ts` in the same design.
  *
  * Run: `bun scripts/build-icons.ts` (requires macOS with Swift and Xcode `iconutil`).
  */
@@ -124,18 +124,18 @@ func render(_ cfg: Config) {
     baseBottom = color(180, 83, 9)           // #b45309
     gradTop = color(245, 158, 11)            // #f59e0b
     gradBottom = color(217, 119, 6)          // #d97706
-    headerFill = color(24, 24, 27)           // #18181b
-    pillFill = color(245, 158, 11)           // #f59e0b
-    textColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    rimColor = color(24, 24, 27, 0.36)
-  case .dark:
-    baseBottom = color(180, 83, 9)           // #b45309
-    gradTop = color(245, 158, 11)            // #f59e0b
-    gradBottom = color(217, 119, 6)          // #d97706
     headerFill = color(255, 255, 255)        // #ffffff
     pillFill = color(217, 119, 6)            // #d97706
     textColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     rimColor = color(255, 255, 255, 0.45)
+  case .dark:
+    baseBottom = color(180, 83, 9)           // #b45309
+    gradTop = color(245, 158, 11)            // #f59e0b
+    gradBottom = color(217, 119, 6)          // #d97706
+    headerFill = color(24, 24, 27)           // #18181b
+    pillFill = color(245, 158, 11)           // #f59e0b
+    textColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+    rimColor = color(24, 24, 27, 0.36)
   case .tinted:
     // Monochrome grayscale for iOS tinted home screen.
     baseBottom = color(70, 70, 74)
@@ -239,9 +239,20 @@ guard args.count == 6,
 render(Config(mode: mode, size: size, insetRatio: CGFloat(inset), rounded: args[4] == "1", outPath: args[5]))
 `;
 
-// Canonical SVG matching Option C (Light mode, used in README, About, Update dialogs).
+// Canonical SVG matching Option C, for the README, About and the update prompt: light
+// (white header) by default, dark when the page shows through <img> prefers it.
 const ROOT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <title>Cal</title>
+  <style>
+    .header { fill: #ffffff; }
+    .pill { fill: #d97706; }
+    .rim { stroke: rgba(255, 255, 255, 0.45); }
+    @media (prefers-color-scheme: dark) {
+      .header { fill: #18181b; }
+      .pill { fill: #f59e0b; }
+      .rim { stroke: rgba(24, 24, 27, 0.36); }
+    }
+  </style>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#f59e0b"/>
@@ -254,15 +265,16 @@ const ROOT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <g clip-path="url(#squircle)">
     <rect width="256" height="256" fill="#b45309"/>
     <rect x="0" y="0" width="256" height="240" rx="46" fill="url(#bg)"/>
-    <rect width="256" height="60" fill="#18181b"/>
-    <rect x="72" y="18" width="18" height="26" rx="9" fill="#f59e0b"/>
-    <rect x="166" y="18" width="18" height="26" rx="9" fill="#f59e0b"/>
+    <rect class="header" width="256" height="60"/>
+    <rect class="pill" x="72" y="18" width="18" height="26" rx="9"/>
+    <rect class="pill" x="166" y="18" width="18" height="26" rx="9"/>
     <text x="128" y="198" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="130" font-weight="600" letter-spacing="-4" fill="#ffffff">31</text>
-    <rect x="4" y="4" width="248" height="248" rx="52" fill="none" stroke="rgba(24,24,27,0.36)" stroke-width="8"/>
+    <rect class="rim" x="4" y="4" width="248" height="248" rx="52" fill="none" stroke-width="8"/>
   </g>
 </svg>
 `;
 
+// The light icon, full bleed: the source of the iOS icon.png.
 const MOBILE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <title>Cal</title>
   <!-- Full-bleed source of icon.png (iOS applies the squircle mask). -->
@@ -274,16 +286,16 @@ const MOBILE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256
   </defs>
   <rect width="256" height="256" fill="#b45309"/>
   <rect x="0" y="-46" width="256" height="286" rx="40" fill="url(#bg)"/>
-  <rect width="256" height="60" fill="#18181b"/>
-  <rect x="72" y="18" width="18" height="26" rx="9" fill="#f59e0b"/>
-  <rect x="166" y="18" width="18" height="26" rx="9" fill="#f59e0b"/>
+  <rect width="256" height="60" fill="#ffffff"/>
+  <rect x="72" y="18" width="18" height="26" rx="9" fill="#d97706"/>
+  <rect x="166" y="18" width="18" height="26" rx="9" fill="#d97706"/>
   <text x="128" y="198" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="130" font-weight="600" letter-spacing="-4" fill="#ffffff">31</text>
-  <rect x="4" y="4" width="248" height="248" rx="52" fill="none" stroke="rgba(24,24,27,0.36)" stroke-width="8"/>
+  <rect x="4" y="4" width="248" height="248" rx="52" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="8"/>
 </svg>
 `;
 
 // Apple Icon Composer (.icon) manifest compiled by electron-builder 26 via Xcode actool
-// into Assets.car (Light Mode dark bar + Dark Mode white bar) and fallback Icon.icns.
+// into Assets.car (Light Mode white bar + Dark Mode dark bar) and fallback Icon.icns.
 // Formatted to match Biome so `bun run icons` produces a clean diff.
 const ICON_COMPOSER_JSON = `{
   "fill": {
