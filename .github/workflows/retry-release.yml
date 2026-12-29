@@ -4,9 +4,12 @@ name: Retry Release
 # acquired by Runner"). This runs such a Release's dropped jobs again, where release.yml puts
 # them on Blacksmith's Macs. It does so once. A job that started and then failed is a real
 # failure and is left alone, and so is a run whose branch has moved on: the newer commit has
-# its own run. If a commit lands in the seconds between that check and the rerun, a pull
-# request's newer build can be cancelled (Release's concurrency group); rerun it by hand. On
-# main nothing is cancelled, and the older run stops at Release's version tag check.
+# its own run.
+#
+# Accepted: commits landing in the seconds between that check and the rerun. The rerun joins
+# Release's concurrency group, so it can cancel a pull request's newer build or a newer main
+# release still waiting its turn (rerun that by hand), and an older iOS build can still reach
+# TestFlight.
 
 on:
   workflow_run:
