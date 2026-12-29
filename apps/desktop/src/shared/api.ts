@@ -25,10 +25,14 @@ import type { CalendarSource } from "@cal/calendar-source";
 import type { DayKey } from "@cal/domain";
 
 import type { AuthState, SyncStatus } from "@cal/sync";
+import type { Mode } from "@cal/theme";
 import type { McpBridge } from "./mcp";
 import type { MeetingsBridge } from "./meetings";
 
 export type { AuthState, SyncStatus };
+
+// One picture of Cal's Dock icon per mode, as PNG data URLs.
+export type DockIcons = Record<Mode, string>;
 
 /**
  * What the preload script exposes to the window as `window.cal`. The window has no
@@ -100,8 +104,9 @@ export interface CalBridge {
   setBackground(color: string): Promise<void>;
   // Tells main what the menu bar and notifications should show (main/desk.ts).
   setDesk(prefs: DeskPrefs): Promise<void>;
-  // Puts a PNG data URL on the Dock as Cal's icon, until Cal quits.
-  setDockIcon(dataUrl: string): Promise<void>;
+  // Gives main Cal's Dock icon as PNG data URLs, one for light and one for dark. Main shows
+  // the one that suits the theme, and swaps them as it changes, until Cal quits.
+  setDockIcon(icons: DockIcons): Promise<void>;
   // Runs `listener` when the menu bar or a notification asks the window for a day, and
   // at once with one asked for before the window was there.
   onReveal(listener: (target: RevealTarget) => void): () => void;

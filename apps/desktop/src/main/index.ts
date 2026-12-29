@@ -27,6 +27,7 @@ import {
   type CalendarTarget,
   channels,
   type DeskPrefs,
+  type DockIcons,
   type MenuKeys,
   type RevealTarget,
   type Theme,
@@ -47,6 +48,7 @@ import { createCapture } from "./capture";
 import { dataHandler } from "./data";
 import { openDatabase } from "./db";
 import { createDesk } from "./desk";
+import { createDockIcon } from "./dockIcon";
 import { createLocalMcp } from "./mcp";
 import { watchAccount } from "./mcp/account";
 import { createLocalBackend } from "./mcp/backend";
@@ -521,10 +523,14 @@ handle(channels.desk, (prefs: DeskPrefs) => {
   busySlots?.changed();
 });
 
-handle(channels.dockIcon, (dataUrl: string) => {
-  if (fixture || typeof dataUrl !== "string") return;
-  const icon = nativeImage.createFromDataURL(dataUrl);
-  if (!icon.isEmpty()) app.dock?.setIcon(icon);
+// The swap happens here, not in the page: a hidden window may not hear of a theme change.
+const dockIcon = createDockIcon({
+  theme: nativeTheme,
+  decode: (dataUrl) => nativeImage.createFromDataURL(dataUrl),
+  show: (icon) => app.dock?.setIcon(icon),
+});
+handle(channels.dockIcon, (icons: DockIcons) => {
+  if (!fixture) dockIcon.set(icons);
 });
 
 // A reveal asked for while no window was listening; the next window takes it.

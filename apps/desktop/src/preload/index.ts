@@ -242,7 +242,7 @@ const bridge: CalBridge = {
   setTheme: (theme: Theme) => ipcRenderer.invoke(channels.theme, theme),
   setBackground: (color) => ipcRenderer.invoke(channels.background, color),
   setDesk: (prefs) => ipcRenderer.invoke(channels.desk, prefs),
-  setDockIcon: (dataUrl) => ipcRenderer.invoke(channels.dockIcon, dataUrl),
+  setDockIcon: (icons) => ipcRenderer.invoke(channels.dockIcon, icons),
   onReveal: (listener) => {
     const stop = listen<RevealTarget>(channels.reveal, listener);
     void ipcRenderer
