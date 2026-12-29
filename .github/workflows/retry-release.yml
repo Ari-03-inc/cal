@@ -1,0 +1,47 @@
+name: Retry Release
+
+# When GitHub has no Mac free it gives up on a job after 15 minutes ("The job was not
+# acquired by Runner"). This runs such a Release's dropped jobs again, where release.yml puts
+# them on Blacksmith's Macs. It does so once. A job that started and then failed is a real
+# failure and is left alone, and so is a run whose branch has moved on: the newer commit has
+# its own run. If a commit lands in the seconds between that check and the rerun, a pull
+# request's newer build can be cancelled (Release's concurrency group); rerun it by hand. On
+# main nothing is cancelled, and the older run stops at Release's version tag check.
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - run: |
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100")
+          started=$(jq '[.jobs[] | select((.conclusion | IN("success", "skipped") | not) and (.steps | length) > 0)] | length' <<< "$jobs")
+          if [ "$started" -gt 0 ]; then
+            echo "A job ran and failed; not retrying."
+            exit 0
+          fi
+          tip=$(gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" --jq .object.sha || true)
+          if [ "$tip" != "$SHA" ]; then
+            echo "$BRANCH has moved on from $SHA; not retrying."
+            exit 0
+          fi
+          gh run rerun "$RUN" --failed
+          echo "::notice::GitHub had no Mac free, so Release run $RUN is running again on Blacksmith."

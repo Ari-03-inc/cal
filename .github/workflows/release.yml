@@ -8,8 +8,9 @@ name: Release
 # leaves the .dmg and .ipa as run artifacts (the files themselves, not zipped). Only
 # main publishes.
 #
-# Jobs run on Blacksmith (docs.blacksmith.sh), as in the other workflows: GitHub's own Mac
-# runners were often unavailable, and it drops a job that has waited 15 minutes for one.
+# The Mac jobs run on GitHub's runners first, which are free for a public repo. GitHub often
+# has no Mac to give and drops a job that has waited 15 minutes for one, so any rerun uses
+# Blacksmith's (docs.blacksmith.sh), which are paid. retry-release.yml reruns dropped jobs.
 #
 # Secrets: MAC_CERT_P12 (base64 Developer ID Application certificate + key) and
 # MAC_CERT_PASSWORD; IOS_DEV_CERT_P12 (base64 Apple Development certificate + key)
@@ -36,7 +37,7 @@ env:
 
 jobs:
   version:
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     outputs:
       # What the Mac app ships as: 0.1.13 on main, 0.1.13-nightly.<run> elsewhere.
       version: ${{ steps.version.outputs.version }}
@@ -69,7 +70,7 @@ jobs:
     needs: version
     # Signing needs the repo's secrets, which PRs from forks and Dependabot don't get.
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       # Expo SDK 58 needs Xcode 26.4 or later; pinned so a runner image change can't move it.
@@ -189,8 +190,8 @@ jobs:
     needs: version
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     # App Store Connect takes only iOS 27 SDK builds from April 2027, and the iOS 27 SDK
-    # ships with Xcode 27, the default on Blacksmith's macOS 27 image.
-    runs-on: blacksmith-6vcpu-macos-27
+    # ships with Xcode 27, which GitHub has only on its xcode-27 image.
+    runs-on: ${{ github.run_attempt == 1 && 'xcode-27' || 'blacksmith-6vcpu-macos-27' }}
     env:
       # Pinned so a runner image change can't move it.
       XCODE: /Applications/Xcode_27.2.app

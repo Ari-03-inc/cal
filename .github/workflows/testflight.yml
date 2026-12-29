@@ -19,7 +19,7 @@ on:
 
 jobs:
   testflight:
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
