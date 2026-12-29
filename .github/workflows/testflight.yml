@@ -1,10 +1,21 @@
 name: TestFlight
 
 # Sends a build that's already in App Store Connect to the public TestFlight group and
-# Beta App Review (apps/mobile/scripts/testflight.ts). Release does this after every
-# upload from main; run this by hand to retry it or to send an older build.
+# Beta App Review (apps/mobile/scripts/testflight.ts). Release calls this after every
+# upload from main; run it by hand to retry that or to send an older build.
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+      whats_new:
+        type: string
+        required: false
   workflow_dispatch:
     inputs:
       version:
