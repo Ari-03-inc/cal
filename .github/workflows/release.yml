@@ -4,9 +4,9 @@ name: Release
 # installed app updates from (apps/desktop/src/main/updater.ts), and the iOS app to
 # TestFlight, which keeps installed iPhones current. Any other build (pull requests,
 # manual runs on other branches) is a nightly: built and signed the same way so a
-# broken pipeline shows before merge and never published. Every build, main included,
-# leaves the .dmg and .ipa as run artifacts (the files themselves, not zipped). Only
-# main publishes.
+# broken pipeline shows before merge and never published. Every build leaves the .dmg as
+# a run artifact, and a nightly leaves the .ipa too (the files themselves, not zipped).
+# Only main publishes.
 #
 # The Mac jobs run on GitHub's runners first, which are free for a public repo. GitHub often
 # has no Mac to give and drops a job that has waited 15 minutes for one, so any rerun uses
@@ -38,6 +38,7 @@ env:
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       # What the Mac app ships as: 0.1.13 on main, 0.1.13-nightly.<run> elsewhere.
       version: ${{ steps.version.outputs.version }}
@@ -71,6 +72,7 @@ jobs:
     # Signing needs the repo's secrets, which PRs from forks and Dependabot don't get.
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
       # Expo SDK 58 needs Xcode 26.4 or later; pinned so a runner image change can't move it.
@@ -192,6 +194,7 @@ jobs:
     # App Store Connect takes only iOS 27 SDK builds from April 2027, and the iOS 27 SDK
     # ships with Xcode 27, which GitHub has only on its xcode-27 image.
     runs-on: ${{ github.run_attempt == 1 && 'xcode-27' || 'blacksmith-6vcpu-macos-27' }}
+    timeout-minutes: 60
     env:
       # Pinned so a runner image change can't move it.
       XCODE: /Applications/Xcode_27.2.app
@@ -247,44 +250,38 @@ jobs:
           xcodebuild archive -workspace Cal.xcworkspace -scheme Cal -configuration Release \
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Cal.xcarchive" \
             DEVELOPMENT_TEAM=${{ secrets.APPLE_TEAM_ID }} CODE_SIGN_STYLE=Automatic $AUTH
-      # Exported for App Store Connect as an .ipa, kept as a run artifact on every build
-      # (it installs only via TestFlight). On main a second export of the same archive
-      # uploads it to TestFlight: an upload export writes no .ipa, so it can't be both.
+      # On main this uploads the build to TestFlight. Elsewhere it writes the same App Store
+      # Connect .ipa for the run artifact (it installs only via TestFlight). An upload
+      # writes no .ipa, so main leaves none.
       - name: Export
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          DESTINATION: ${{ env.PUBLISH == 'true' && 'upload' || 'export' }}
         run: |
           plist="$RUNNER_TEMP/export.plist"
           plutil -create xml1 "$plist"
           plutil -insert method -string app-store-connect "$plist"
           plutil -insert teamID -string ${{ secrets.APPLE_TEAM_ID }} "$plist"
           plutil -insert signingStyle -string automatic "$plist"
-          plutil -insert destination -string export "$plist"
+          plutil -insert destination -string "$DESTINATION" "$plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Cal.xcarchive" \
             -exportOptionsPlist "$plist" -exportPath "$RUNNER_TEMP/export" $AUTH
-          mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/Cal-$VERSION.ipa"
+          if [ "$DESTINATION" = export ]; then
+            mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/Cal-$VERSION.ipa"
+          fi
       - uses: actions/upload-artifact@v7
+        if: env.PUBLISH != 'true'
         with:
           path: ${{ runner.temp }}/Cal-${{ needs.version.outputs.version }}.ipa
           archive: false
-      - name: Upload to TestFlight
-        if: env.PUBLISH == 'true'
-        run: |
-          plist="$RUNNER_TEMP/export.plist"
-          plutil -replace destination -string upload "$plist"
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Cal.xcarchive" \
-            -exportOptionsPlist "$plist" -exportPath "$RUNNER_TEMP/upload" $AUTH
-      # Puts the build in the public TestFlight group and submits it to Beta App Review.
-      # testflight.yml reruns just this step for a build that's already uploaded.
-      - name: Send to TestFlight testers
-        if: env.PUBLISH == 'true'
-        timeout-minutes: 75
-        env:
-          ASC_KEY_PATH: ${{ runner.temp }}/asc.p8
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          BETA_CONTACT: ${{ secrets.BETA_CONTACT }}
-          CAL_VERSION: ${{ needs.version.outputs.release }}
-          CAL_BUILD: ${{ github.run_number }}
-          WHATS_NEW: ${{ github.event.head_commit.message }}
-        run: bun apps/mobile/scripts/testflight.ts
+
+  # Waits for Apple to process the build, so it runs on Linux and not on a Mac.
+  testers:
+    needs: [version, ios]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/testflight.yml
+    with:
+      version: ${{ needs.version.outputs.release }}
+      build: ${{ github.run_number }}
+      whats_new: ${{ github.event.head_commit.message }}
+    secrets: inherit
