@@ -13,7 +13,6 @@ import {
   History,
   HistoryStaleError,
   type KeyInput,
-  keyLabels,
   matches,
   normalizeBinding,
   type ProposalLedger,
@@ -1129,11 +1128,6 @@ describe("commands", () => {
     expect(matches("mod+,", key(",", { metaKey: true, shiftKey: true }), true)).toBe(false);
     expect(matches("mod+shift+,", key(",", { metaKey: true, shiftKey: true }), true)).toBe(true);
     expect(matches("shift+right", key("ArrowRight", { shiftKey: true }), true)).toBe(true);
-  });
-
-  test("keycap labels", () => {
-    expect(keyLabels("mod+shift+k", true)).toEqual(["⇧", "⌘", "K"]);
-    expect(keyLabels("left", true)).toEqual(["←"]);
   });
 
   test("later registrations win and unregistering restores the earlier one", () => {

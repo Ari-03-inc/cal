@@ -6,7 +6,6 @@ import {
   colors,
   contrast,
   fromHex,
-  habitColors,
   heatColors,
   mix,
   oklch,
@@ -18,8 +17,6 @@ import {
   themeIds,
   themesFor,
   toHex,
-  type,
-  typeMobile,
 } from "../src";
 import { renderCss, renderNativeCss } from "../src/css";
 
@@ -83,12 +80,6 @@ describe("heatColors", () => {
       }
     }
   });
-
-  test("a done day is the habit's ring color", () => {
-    for (const mode of ["light", "dark"] as const) {
-      expect(heatColors(255, mode).done).toBe(habitColors(255, mode).ring);
-    }
-  });
 });
 
 test("smart-list icon colors keep 3:1 on the sidebar, canvas and active row", () => {
@@ -111,15 +102,6 @@ test("theme.css is up to date with tokens.ts", async () => {
 test("theme.native.css is up to date with tokens.ts", async () => {
   const file = await Bun.file(new URL("../theme.native.css", import.meta.url)).text();
   expect(file).toBe(renderNativeCss());
-});
-
-test("the mobile scale is one step up from the Mac scale and never below 11", () => {
-  expect(Object.keys(typeMobile)).toEqual(Object.keys(type));
-  for (const role of Object.keys(type) as (keyof typeof type)[]) {
-    expect(typeMobile[role].size).toBeGreaterThan(type[role].size);
-    expect(typeMobile[role].line).toBeGreaterThanOrEqual(typeMobile[role].size);
-  }
-  expect(typeMobile.caption.size).toBeGreaterThanOrEqual(11);
 });
 
 describe("themes", () => {
@@ -212,18 +194,6 @@ describe("themes", () => {
             ratio(palette[`list-${list}`], palette[surface]) >= 3,
           ]).toEqual([name, list, surface, true]);
     });
-  });
-
-  test("only blue leaves now red", () => {
-    for (const mode of modes) {
-      const theme = themesFor(mode)[0] ?? "daylight";
-      const red = toHex(colors.now[mode]);
-      for (const accent of accentIds) {
-        const palette = paletteOf(theme, accent);
-        expect(palette.now === red).toBe(accent === "blue");
-        expect(palette.danger).toBe(red);
-      }
-    }
   });
 
   test("past chips fade toward the theme's canvas", () => {

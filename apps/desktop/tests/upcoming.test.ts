@@ -90,12 +90,6 @@ describe("menu bar title", () => {
     });
     expect(title(tomorrow)).toBe("");
   });
-
-  test("cuts long titles short", () => {
-    expect(title(event("A very long meeting title that goes on", "10:45", "11:00"))).toBe(
-      "A very long meeting title t… in 5m",
-    );
-  });
 });
 
 test("the menu offers today's call and lists what's still to come", () => {

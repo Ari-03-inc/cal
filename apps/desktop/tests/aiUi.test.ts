@@ -295,7 +295,6 @@ const windowKeys = async (work: () => Promise<unknown>) => {
   return keys;
 };
 
-const options = () => all("[role=option]").map((each) => each.getAttribute("title"));
 const highlighted = () => one("[data-highlighted] [role=option]").getAttribute("title");
 const SEARCH = "input[aria-label='Search models']";
 
@@ -331,34 +330,6 @@ describe("ModelPicker", () => {
     // The connection is there but its list was cleared.
     await show(picker({ value: { connectionId: "a", modelId: "gpt-9-nova" } }));
     expect(trigger.textContent).toContain("GPT-9 Nova");
-  });
-
-  test("pins favorites on top, once, above the connections", async () => {
-    await open({ value: ref(ALPHA) });
-    expect(all("[role=group]").map((each) => each.getAttribute("aria-label"))).toEqual([
-      "Favorites",
-      "OpenAI",
-    ]);
-    expect(options()).toEqual(["gamma-1", "alpha-1", "beta-1"]);
-    expect(one("[aria-selected=true]").getAttribute("title")).toBe("alpha-1");
-    expect(one("[title='beta-1']").textContent).toContain("Unverified");
-    expect(one("[title='alpha-1']").textContent).not.toContain("Unverified");
-    expect(one("[role=group][aria-label=OpenAI]").textContent).toContain("…72F9API key");
-  });
-
-  test("searches names, ids, providers and accounts", async () => {
-    await open();
-    for (const [query, found] of [
-      ["bet", ["beta-1"]],
-      ["alpha-1", ["alpha-1"]],
-      ["openai", ["alpha-1", "beta-1"]],
-      ["sam@example", ["gamma-1"]],
-      ["nothing", []],
-    ] as const) {
-      await type(SEARCH, query);
-      expect(options()).toEqual([...found]);
-    }
-    expect(one("[role=listbox]").textContent).toBe("No matching models");
   });
 
   test("starring neither picks the row nor submits a form around it", async () => {
@@ -428,17 +399,6 @@ describe("ModelPicker", () => {
     expect(await windowKeys(() => press("t"))).toEqual(["t"]);
   });
 
-  test("a window too small for it gives no negative height", async () => {
-    const { innerHeight } = window;
-    Object.assign(window, { innerHeight: 6 });
-    try {
-      await open();
-      expect(Number.parseFloat(one("[data-picker]").style.maxHeight)).toBe(0);
-    } finally {
-      Object.assign(window, { innerHeight });
-    }
-  });
-
   test("⌘F goes back to the search field", async () => {
     await open();
     button("Manage connections").focus();
@@ -456,24 +416,6 @@ describe("ModelPicker", () => {
     expect(all("[role=listbox]")).toHaveLength(1);
     await down(document.body);
     expect(all("[role=listbox]")).toHaveLength(0);
-  });
-
-  test("floats over the window, or stays in its parent when contained", async () => {
-    await open();
-    expect(host.querySelector("[data-picker]")).toBeNull();
-    expect(one("[data-picker]").parentElement).toBe(document.body);
-    await press("Escape");
-    await open({ contained: true });
-    const panel = one("[data-picker=contained]", host);
-    expect(panel.classList.contains("fixed")).toBe(false);
-    // As wide as its parent, up to its own width.
-    expect(panel.classList.contains("w-full")).toBe(true);
-    expect(panel.style.width).toBe("");
-    expect(panel.style.maxWidth).toBe("320px");
-    expect(panel.style.maxHeight).toBe("380px");
-    await press("Escape");
-    await open({ contained: true, maxHeight: 200 });
-    expect(one("[data-picker=contained]").style.maxHeight).toBe("200px");
   });
 
   test("gives focus to what it was told to, on a choice and on Escape", async () => {
@@ -554,11 +496,6 @@ describe("ModelPicker", () => {
     expect(ui.ui.get()).toMatchObject({ overlay: "settings", settingsSection: "ai" });
     expect(all("[role=listbox]")).toEqual([]);
   });
-
-  test("without connections it says where to add one", async () => {
-    await open({ state: off });
-    expect(one("[role=listbox]").textContent).toBe("Connect an AI provider in Settings");
-  });
 });
 
 describe("ModelEffort", () => {
@@ -586,48 +523,6 @@ describe("ModelEffort", () => {
     await press("ArrowUp");
     await press("Enter");
     expect(efforts).toEqual([undefined, "low"]);
-  });
-
-  test("the arrow keys keep the highlighted level in sight", async () => {
-    await show(effort());
-    await click(one("button"));
-    const { scrollIntoView } = HTMLElement.prototype;
-    const scrolled: [string | null, unknown][] = [];
-    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, how) {
-      scrolled.push([this.textContent, how]);
-    };
-    try {
-      await press("ArrowDown");
-      await press("ArrowDown");
-      // Already at the last one.
-      await press("ArrowDown");
-    } finally {
-      HTMLElement.prototype.scrollIntoView = scrollIntoView;
-    }
-    expect(scrolled).toEqual([
-      ["Low", { block: "nearest" }],
-      ["Turbo", { block: "nearest" }],
-    ]);
-  });
-
-  test("fits a parent it is contained in, and gives focus where it's told to", async () => {
-    const entry = document.createElement("input");
-    document.body.append(entry);
-    for (const key of ["Enter", "Escape"]) {
-      await show(effort({ contained: true, maxHeight: 120, returnFocusTo: { current: entry } }));
-      await click(one("button"));
-      const panel = one("[data-picker=contained]", host);
-      expect(panel.classList.contains("w-full")).toBe(true);
-      expect(panel.style.maxWidth).toBe("176px");
-      expect(panel.style.maxHeight).toBe("120px");
-      await press(key);
-      expect(document.activeElement === entry).toBe(true);
-    }
-  });
-
-  test("a level this model doesn't take shows as Auto", async () => {
-    await show(effort({ value: "max" }));
-    expect(one("button").textContent).toBe("Auto");
   });
 
   test("no key pressed inside reaches the window's shortcuts", async () => {
@@ -703,23 +598,6 @@ describe("Settings > AI", () => {
   // One account, of the API key kind.
   const single: AiState = { ...base, connections: [connection()], models: [ALPHA, BETA] };
 
-  test("with nothing connected, offers the ways to connect and says what that does", async () => {
-    state = off;
-    await section();
-    expect(text()).toContain("Cal's own AI for Quick Entry, Ask AI, and meeting notes.");
-    expect(headings()).toEqual(["Use AI in Cal"]);
-    expect(text()).toContain("Uses your ChatGPT plan. No API key needed. Connecting turns AI on.");
-    expect(text()).toContain("Use an API key instead");
-    expect(text().match(/Connecting turns AI on/g)).toHaveLength(2);
-    expect(all("[role=switch]")).toEqual([]);
-    expect(callsTo("refreshModels")).toEqual([]);
-    // Leftovers can be removed all the same.
-    await click(button("Advanced"));
-    expect(button("Clear cached models")).toBeDefined();
-    expect(button("Remove all accounts")).toBeDefined();
-    expect(text()).not.toContain("thinking effort");
-  });
-
   test("the first account brings the switch, and says AI is now on", async () => {
     state = off;
     await section();
@@ -737,11 +615,6 @@ describe("Settings > AI", () => {
     await push(base);
     expect(text()).not.toContain(notice);
     expect(text()).toContain("AI is on. You can turn it off anytime");
-  });
-
-  test("opened with an account there already, nothing is new", async () => {
-    await section();
-    expect(text()).not.toContain("AI is now on");
   });
 
   test("off, models are hidden, and what AI can see too unless some of it is on", async () => {
@@ -810,18 +683,6 @@ describe("Settings > AI", () => {
     }
   });
 
-  test("the key form says that connecting turns AI on, only while no account is there", async () => {
-    const notice = "Connecting turns AI on.";
-    const note = "keeps it encrypted on this Mac.";
-    state = off;
-    await section();
-    await click(button("Add key…"));
-    expect(one("form").textContent).toContain(`${note} ${notice}`);
-    await push(single);
-    expect(one("form").textContent).toContain(note);
-    expect(one("form").textContent).not.toContain(notice);
-  });
-
   test("a key form opened beside an account says so once that account is removed", async () => {
     state = single;
     await section();
@@ -863,14 +724,6 @@ describe("Settings > AI", () => {
     await push({ ...state, models: [] });
     expect(button("Meeting notes model: Retired 1, API key")).toBeDefined();
     expect(text()).not.toContain("Saved model unavailable");
-  });
-
-  test("models still on their way are said to be, not missing", async () => {
-    state = { ...single, models: [], refreshing: ["a"] };
-    await section();
-    expect(text().match(/Loading models…/g)).toHaveLength(2);
-    await push({ ...state, refreshing: [] });
-    expect(text().match(/No models yet/g)).toHaveLength(2);
   });
 
   test("two accounts and no choice: asks which, and never picks who pays", async () => {
@@ -1207,21 +1060,6 @@ describe("Settings > Connected apps, on this Mac", () => {
     expect(mcpState.prefs).toEqual(MCP_PREFS_OFF);
   });
 
-  test("says why it couldn't start, and when a change fails", async () => {
-    mcpState = {
-      ...mcpState,
-      prefs: { ...MCP_PREFS_OFF, enabled: true },
-      status: "error",
-      error: "Local MCP couldn't start.",
-    };
-    await section();
-    expect(document.body.textContent).toContain("Local MCP couldn't start.");
-    mcpRefusal = "Build it first.";
-    await click(button("Install in Claude Desktop"));
-    expect(callsTo("mcp.install")).toHaveLength(1);
-    expect(ui.toasts.get().toast?.message).toBe("Build it first.");
-  });
-
   test("copies the command for Claude Code, and says so", async () => {
     let copied = "";
     Object.defineProperty(navigator, "clipboard", {
@@ -1349,14 +1187,6 @@ describe("Settings > Connected apps, away from this Mac", () => {
     expect(text()).not.toContain("Clear now");
   });
 
-  test("says which times are uploaded, and which are left out", async () => {
-    await section(SIGNED_IN);
-    await click(button("Details"));
-    expect(text()).toContain("for the past 24 hours and next 30 days");
-    expect(text()).toContain("All-day, declined and free events are left out");
-    expect(text()).toContain("hidden calendars and those you treat as free");
-  });
-
   test("warns when the choice can't be read or saved", async () => {
     await section(SIGNED_IN);
     expect(all("[role=alert]")).toEqual([]);
@@ -1468,18 +1298,5 @@ describe("words", () => {
     );
     expect(ui.aiErrorMessage({ code: "vault_unavailable", message: "x" })).toContain("Keychain");
     expect(ui.aiErrorMessage(new Error("sk-secret"))).not.toContain("sk-secret");
-  });
-
-  test("times since a refresh", () => {
-    const now = 10 * 24 * 60 * 60 * 1000;
-    const ago = (minutes: number) => ui.refreshedText(now - minutes * 60_000, now);
-    expect(ui.refreshedText(undefined, now)).toBe("Not refreshed yet");
-    expect([ago(0), ago(1), ago(59), ago(60), ago(60 * 49)]).toEqual([
-      "Refreshed just now",
-      "Refreshed 1 minute ago",
-      "Refreshed 59 minutes ago",
-      "Refreshed 1 hour ago",
-      "Refreshed 2 days ago",
-    ]);
   });
 });

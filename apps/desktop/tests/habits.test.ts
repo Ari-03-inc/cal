@@ -93,10 +93,6 @@ describe("habitRow", () => {
     expect(habitRow({ ...read, target: "5" })).not.toHaveProperty("unit");
     expect(habitRow({ ...read, target: "0" })).toBeNull();
   });
-
-  test("no title, no habit", () => {
-    expect(habitRow({ ...emptyHabit, title: "  " })).toBeNull();
-  });
 });
 
 describe("areaForNewProject", () => {

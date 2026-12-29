@@ -16,8 +16,8 @@ const levels = { event: "levels", mic: 0.5, app: 0.25, elapsedMs: 100 };
  * The recorder. It keeps a manifest in the recording's directory, a second long per start,
  * and answers like calaudio. `start`'s micUid can be a JSON script: `events` to send once
  * started, whether to `die` after them, and an error code to fail `start` or `stop` with.
- * "timeout" never answers; "silent" does as asked but never answers; "late" stops in a
- * while, with only the "stopped" event to say so.
+ * "timeout" never answers; "silent" does as asked but never answers; "late" stops only
+ * once its status has been asked for twice more, with only the "stopped" event to say so.
  */
 interface Script {
   events?: object[];
@@ -28,6 +28,8 @@ interface Script {
   durationMs?: number;
 }
 let run: { dir: string; paused: boolean; micMuted: boolean; script: Script } | undefined;
+// Carries out a "late" stop, and how often the status was asked for since.
+let lateStop: { finish: () => void; asked: number } | undefined;
 const segment = {
   track: "mic",
   index: 1,
@@ -99,11 +101,12 @@ function record(id: number, method: string, params: Record<string, unknown>) {
       const { durationMs = 1000 } = script;
       const manifestPath = join(dir, "manifest.json");
       if (script.stopFails === "late") {
-        setTimeout(() => {
+        const finish = () => {
           run = undefined;
           save(dir, "stopped");
           send({ event: "stopped", manifestPath, durationMs });
-        }, 700);
+        };
+        lateStop = { finish, asked: 0 };
         return;
       }
       run = undefined;
@@ -113,7 +116,10 @@ function record(id: number, method: string, params: Record<string, unknown>) {
       return send({ id, result: { manifestPath, durationMs } });
     }
     case "status":
-      return send({ id, result: status() });
+      send({ id, result: status() });
+      // The first is Cal's own, on giving up on the stop.
+      if (lateStop && ++lateStop.asked === 2) lateStop.finish();
+      return;
     case "recover": {
       // Like calaudio, it wants the directory, which must hold a manifest.
       const file = join(String(params.outputDir), "manifest.json");

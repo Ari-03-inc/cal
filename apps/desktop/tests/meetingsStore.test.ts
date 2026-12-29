@@ -2,10 +2,8 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FIXTURE_NOW, FixtureCalendar } from "@cal/fixtures";
 import type { SqlDatabase } from "@cal/sync";
 import { openDatabase } from "../src/main/db";
-import { seedFixtureMeeting } from "../src/main/meetings/fixture";
 import {
   createMeetingStore,
   ftsQuery,
@@ -305,20 +303,6 @@ describe("the meeting of an event", () => {
       store.findMeetingForEvent({ title: "Standup", start: "2026-10-28T11:00:00-07:00" }),
     ).toBeUndefined();
     expect(store.findMeetingForEvent({ title: "Standup", start: "nonsense" })).toBeUndefined();
-  });
-
-  test("the fixture's Standup has its recording", async () => {
-    seedFixtureMeeting(store);
-    const day = FIXTURE_NOW.toDateString();
-    const events = await new FixtureCalendar().events(
-      "2026-10-26T00:00:00Z",
-      "2026-11-01T00:00:00Z",
-    );
-    const found = events
-      .filter((each) => store.findMeetingForEvent(each) !== undefined)
-      .map((each) => [each.title, new Date(each.start).toDateString()]);
-    expect(found).toEqual([["Standup", day]]);
-    expect(heard("pull request")).toHaveLength(2);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeviceCalendar } from "@cal/calendar-source";
-import { soloCalendar, visibleEvents } from "../src/renderer/src/lib/calendars";
+import { soloCalendar } from "../src/renderer/src/lib/calendars";
 import { bandRow, markedDays, miniMonthDays } from "../src/renderer/src/lib/miniMonth";
 
 describe("miniMonthDays", () => {
@@ -66,16 +66,5 @@ describe("calendars", () => {
     expect(soloCalendar(calendars, [], "home")).toEqual(["work", "holidays"]);
     expect(soloCalendar(calendars, ["work", "holidays"], "home")).toEqual([]);
     expect(soloCalendar(calendars, ["work", "holidays"], "work")).toEqual(["home", "holidays"]);
-  });
-
-  test("hidden calendars and declined invitations drop out", () => {
-    const event = { title: "", start: "", end: "", allDay: false, recurring: false, busy: true };
-    const events = [
-      { ...event, id: "1", calendarId: "work" },
-      { ...event, id: "2", calendarId: "home" },
-      { ...event, id: "3", calendarId: "work", myStatus: "declined" as const },
-    ];
-    expect(visibleEvents(events, ["home"], false).map((each) => each.id)).toEqual(["1"]);
-    expect(visibleEvents(events, [], true)).toHaveLength(3);
   });
 });

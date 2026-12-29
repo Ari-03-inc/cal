@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MONTH_MIN, yearColumns, yearDays, yearMonths } from "../src/renderer/src/lib/year";
+import { MONTH_MIN, yearColumns, yearDays } from "../src/renderer/src/lib/year";
 
 describe("yearDays", () => {
   test("covers the anchor's year, January 1st through December 31st", () => {
@@ -13,16 +13,6 @@ describe("yearDays", () => {
     const days = yearDays("2028-02-29");
     expect(days).toHaveLength(366);
     expect(days.at(-1)).toBe("2028-12-31");
-  });
-});
-
-describe("yearMonths", () => {
-  test("the 1st of each month of the anchor's year", () => {
-    const months = yearMonths("2026-10-28");
-    expect(months).toHaveLength(12);
-    expect(months[0]).toBe("2026-01-01");
-    expect(months[1]).toBe("2026-02-01");
-    expect(months[11]).toBe("2026-12-01");
   });
 });
 

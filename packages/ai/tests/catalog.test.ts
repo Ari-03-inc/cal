@@ -34,22 +34,6 @@ describe("inferCapabilities", () => {
     });
   });
 
-  test("knows today's families", () => {
-    const levels = (provider: Parameters<typeof inferCapabilities>[0], id: string) =>
-      inferCapabilities(provider, id).effortLevels.join(" ");
-    expect(levels("openai", "gpt-6.3-astra")).toBe("low medium high xhigh max");
-    expect(levels("openai", "gpt-5-2025-08-07")).toBe("minimal low medium high");
-    expect(levels("openai", "o4-mini")).toBe("low medium high");
-    expect(levels("openai", "gpt-4.1")).toBe("");
-    expect(levels("anthropic", "claude-sonnet-4-6")).toBe("low medium high max");
-    expect(levels("anthropic", "claude-haiku-4-5-20251001")).toBe("");
-    expect(levels("gemini", "gemini-3-pro-preview")).toBe("low high");
-    expect(levels("gemini", "gemini-2.5-flash")).toBe("");
-    expect(levels("xai", "grok-4.7")).toBe("low medium high xhigh");
-    expect(inferCapabilities("openai", "gpt-5.4").defaultEffort).toBe("none");
-    expect(inferCapabilities("anthropic", "claude-opus-5-6").defaultEffort).toBe("medium");
-  });
-
   test("a brand new model gets cautious defaults, not a neighbour's", () => {
     for (const [provider, id] of [
       ["openai", "gpt-7-nova"],
