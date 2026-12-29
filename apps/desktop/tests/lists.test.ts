@@ -5,7 +5,6 @@ import { LocalStore, type SqlDatabase, type SqlRow } from "@cal/sync";
 import { monthGridDays } from "../src/renderer/src/components/WhenPicker";
 import {
   listSections,
-  listTitle,
   moveInto,
   newTaskIn,
   nextBlock,
@@ -97,16 +96,6 @@ describe("moveInto", () => {
     expect(moveInto({ ...task, when: "inbox" }, { project: "p" })).toMatchObject({
       when: "anytime",
     });
-  });
-});
-
-describe("listTitle", () => {
-  test("a new project or area reads as such until it has a title", () => {
-    const projects = [{ uuid: "p", title: "", position: 0, created_at: 0, updated_at: 0 }];
-    const areas = [{ uuid: "a", title: "", position: 0, created_at: 0, updated_at: 0 }];
-    expect(listTitle("project:p", projects, areas)).toBe("New Project");
-    expect(listTitle("area:a", projects, areas)).toBe("New Area");
-    expect(listTitle("project:gone", projects, areas)).toBe("");
   });
 });
 

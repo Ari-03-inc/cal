@@ -88,6 +88,8 @@ jobs:
           ls -d /Applications/Xcode*.app
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+      - name: Test the audio recorder
+        run: swift test --package-path apps/desktop/native/calaudio
       - name: App Store Connect key
         env:
           ASC_KEY: ${{ secrets.ASC_KEY }}

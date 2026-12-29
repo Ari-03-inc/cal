@@ -511,20 +511,27 @@ describe("the adapter", () => {
   });
 
   test("a message that meets a socket on its way out goes to the next one", async () => {
-    // Sockets tell of their close late, so that messages come in between.
+    // Sockets tell of their close only once signalled, so that messages come in between.
     const slow = join(root, "slow.cjs");
     writeFileSync(
       slow,
       `const { Socket } = require("node:net");
       const { emit } = Socket.prototype;
+      let held = [];
       Socket.prototype.emit = function (name, ...args) {
-        if (name !== "close") return emit.call(this, name, ...args);
-        setTimeout(() => emit.call(this, name, ...args), 1500);
+        if (name !== "close" || !held) return emit.call(this, name, ...args);
+        held.push(() => emit.call(this, name, ...args));
         return true;
-      };`,
+      };
+      process.on("SIGUSR2", () => {
+        const late = held;
+        held = undefined;
+        for (const close of late) close();
+        console.error("closed late: " + late.length);
+      });`,
     );
     await on();
-    const { request, call } = assistant("--require", slow);
+    const { request, call, child } = assistant("--require", slow);
     expect(await result(request("ping"))).toEqual({});
     // One under way when Cal goes is told so, though its socket was replaced.
     const { access } = calendar;
@@ -546,7 +553,14 @@ describe("the adapter", () => {
       error: { code: -32001, message: expect.stringContaining("before it answered") },
     });
     // The old socket's close, when it comes, leaves the new one be.
-    await Bun.sleep(1600);
+    const closed = new Promise<string>((resolve) => {
+      child.stderr.on("data", (data) => {
+        const [, count] = /closed late: (\d+)/.exec(String(data)) ?? [];
+        if (count) resolve(count);
+      });
+    });
+    child.kill("SIGUSR2");
+    expect(await closed).toBe("1");
     expect(await result(request("ping"))).toEqual({});
   });
 
@@ -1498,6 +1512,7 @@ describe("undo, with a window open", () => {
   // The main window: its undo history, reached as over IPC.
   function openWindow(waitMs?: number) {
     const page = { open: true };
+    const turn = gate();
     const heard = new Map<string, (payload: unknown) => void>();
     const turns = createHistoryTurns<typeof page>({
       windows: () => (page.open ? [page] : []),
@@ -1509,14 +1524,23 @@ describe("undo, with a window open", () => {
     const history = new History(storeSource(store));
     serveHistoryTurns(history, {
       onHistoryTurn: (listener) => {
-        heard.set(channels.historyTurn, (id) => listener(Number(id)));
+        heard.set(channels.historyTurn, (id) => {
+          listener(Number(id));
+          turn.open();
+        });
         return () => undefined;
       },
       takeHistoryTurn: (id) => turns.take(page, id),
     });
     commitInTurn = turns.inTurn;
     turns.claim(page);
-    return { history, turns, page };
+    // Once the window has been asked for a turn, and a change that didn't wait for it would
+    // have been made.
+    const asked = async () => {
+      await turn.passed;
+      await Bun.sleep(20);
+    };
+    return { history, turns, page, asked };
   }
   function gate() {
     let open = () => {};
@@ -1528,7 +1552,7 @@ describe("undo, with a window open", () => {
 
   test("an assistant's change waits for the edit under way, and undoes first", async () => {
     const task = addTask("Draft");
-    const { history } = openWindow();
+    const { history, asked } = openWindow();
     await on();
     const { call } = assistant();
     const slow = gate();
@@ -1538,7 +1562,7 @@ describe("undo, with a window open", () => {
       await slow.passed;
     });
     const change = call("upsert_task", { taskUuid: task, notes: "Assistant's" });
-    await Bun.sleep(300);
+    await asked();
     expect(store.get("tasks", task)?.notes).toBeUndefined();
     slow.open();
     await edit;
@@ -1557,7 +1581,7 @@ describe("undo, with a window open", () => {
 
   test("a change never lands between the two halves of an edit", async () => {
     const task = addTask("Draft");
-    const { history } = openWindow();
+    const { history, asked } = openWindow();
     await on();
     const { call } = assistant();
     const slow = gate();
@@ -1567,7 +1591,7 @@ describe("undo, with a window open", () => {
       await tx.update("tasks", task, { notes: "User's notes" });
     });
     const change = call("upsert_task", { taskUuid: task, notes: "Assistant's" });
-    await Bun.sleep(300);
+    await asked();
     slow.open();
     await edit;
     // It was based on the to-do before the second half.
@@ -1608,13 +1632,13 @@ describe("undo, with a window open", () => {
   });
 
   test("a window that goes away leaves the change, and its step for the next", async () => {
-    const { history, turns, page } = openWindow();
+    const { history, turns, page, asked } = openWindow();
     const slow = gate();
     void history.transact("Stuck", () => slow.passed);
     await on();
     const { call } = assistant();
     const change = call("upsert_task", { title: "New" });
-    await Bun.sleep(300);
+    await asked();
     expect(store.list("tasks")).toEqual([]);
     page.open = false;
     turns.gone(page);

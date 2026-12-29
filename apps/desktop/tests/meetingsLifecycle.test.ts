@@ -41,6 +41,9 @@ import type {
 const FAKE = join(import.meta.dir, "fakeCalaudio.ts");
 const START = Date.parse("2026-10-28T10:00:00-07:00");
 const MIN = 60_000;
+// How long the helper may take to answer: plenty, or next to nothing where it won't.
+const USUAL = 2000;
+const SOON = 50;
 
 let base: string;
 let root: string;
@@ -51,6 +54,7 @@ let states: MeetingsState[];
 let levels: RecordingLevels[];
 let micSettings: number;
 let open: RecordingManager[];
+let waits: { start: number; stop: number };
 
 beforeAll(() => {
   process.env.FAKE_CALAUDIO_RECORDS = "1";
@@ -68,6 +72,7 @@ beforeEach(() => {
   levels = [];
   micSettings = 0;
   open = [];
+  waits = { start: USUAL, stop: USUAL };
 });
 afterEach(async () => {
   delete process.env.FAKE_CALAUDIO_MIC;
@@ -77,7 +82,7 @@ afterEach(async () => {
 
 function manager(over: Partial<RecordingOptions> = {}, binary = FAKE) {
   const made = createRecordingManager({
-    audio: new CalAudio(binary, root, { start: 500, stop: 500 }),
+    audio: new CalAudio(binary, root, waits),
     store,
     recordingsDir: root,
     prefsFile: join(base, "meetings-prefs.json"),
@@ -245,7 +250,9 @@ describe("a recording", () => {
     expect(await code(meetings.start(input({ startFails: "microphone_denied" })))).toBe(
       "microphone_denied",
     );
+    waits.start = SOON;
     expect(await code(meetings.start(input({ startFails: "timeout" })))).toBe("timeout");
+    waits.start = USUAL;
     expect(meetings.state().recording.status).toBe("idle");
     expect(store.listMeetings()).toEqual([]);
     expect((await meetings.start(input())).recording.status).toBe("recording");
@@ -261,7 +268,9 @@ describe("a recording", () => {
   test("keeps recording, and says so, when Stop gets no answer", async () => {
     const meetings = manager();
     await meetings.start(input({ stopFails: "timeout" }));
+    waits.stop = SOON;
     expect(await code(meetings.stop())).toBe("timeout");
+    waits.stop = USUAL;
     expect(meetings.state().recording.status).toBe("recording");
     expect(store.listMeetings()[0]?.status).toBe("recording");
     expect((await meetings.stop()).recording.status).toBe("idle");
@@ -354,6 +363,7 @@ describe("a recording the helper has gone quiet about", () => {
 
   test("whose start got no answer is stopped, and what it recorded is kept", async () => {
     const meetings = manager();
+    waits.start = SOON;
     expect(await code(meetings.start(input({ startFails: "silent" })))).toBe("timeout");
     expect(meetings.state().recording.status).toBe("idle");
     const [meeting] = store.listMeetings();
@@ -365,6 +375,7 @@ describe("a recording the helper has gone quiet about", () => {
 
   test("whose start got no answer and recorded nothing leaves nothing behind", async () => {
     const meetings = manager();
+    waits.start = SOON;
     await code(meetings.start(input({ startFails: "silent", durationMs: 0 })));
     const id = states[0]?.recording.meetingId ?? "";
     expect(meetings.state().recording.status).toBe("idle");
@@ -373,7 +384,7 @@ describe("a recording the helper has gone quiet about", () => {
   });
 
   test("whose start and stop both got no answer never goes on unseen", async () => {
-    const audio = new CalAudio(FAKE, root, { start: 500, stop: 500 });
+    const audio = new CalAudio(FAKE, root, waits);
     const { close } = audio;
     let shownAtClose = "";
     audio.close = (...args) => {
@@ -382,7 +393,9 @@ describe("a recording the helper has gone quiet about", () => {
     };
     const meetings = manager({ audio });
     const script = { startFails: "silent", stopFails: "timeout" };
+    waits.start = waits.stop = SOON;
     expect(await code(meetings.start(input(script)))).toBe("timeout");
+    waits.start = waits.stop = USUAL;
     // In view until the helper had gone, which had it finish the recording.
     expect(shownAtClose).toBe("stopping");
     const { recording } = meetings.state();
@@ -413,10 +426,13 @@ describe("a recording the helper has gone quiet about", () => {
   });
 
   test("is finished when the helper stops after all", async () => {
-    const meetings = manager();
+    const audio = new CalAudio(FAKE, root, waits);
+    const meetings = manager({ audio });
     await meetings.start(input({ stopFails: "late" }));
+    waits.stop = SOON;
     expect(await code(meetings.stop())).toBe("timeout");
     expect(meetings.state().recording.status).toBe("recording");
+    await audio.status();
     await until(() => meetings.state().recording.status === "idle");
     const [meeting] = store.listMeetings();
     expect(meeting).toMatchObject({ status: "recorded", durationMs: 1000 });

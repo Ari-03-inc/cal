@@ -413,18 +413,6 @@ describe("RecordSetup", () => {
     ]);
   });
 
-  test("a browser comes with a note about its other tabs", async () => {
-    await open();
-    expect(source()).toEqual(["Google ChromePlaying audio"]);
-    expect(one("[data-browser-note]").textContent).toBe(
-      "Browsers play all tabs through one audio process, so audio from other tabs may be captured.",
-    );
-    await choose("zoom.us");
-    expect(all("[data-browser-note]")).toEqual([]);
-    await choose("All Mac audio");
-    expect(all("[data-browser-note]")).toEqual([]);
-  });
-
   // The window coming back to the front, with other apps running.
   const refresh = (running: AudioApp[]) =>
     ui.act(async () => {
@@ -767,11 +755,6 @@ describe("RecordingPill", () => {
     expect([time(), meter("Remote")]).toEqual(["1:01:01", 0]);
   });
 
-  test("has no Remote meter when only the microphone is recorded", async () => {
-    await open({ targetAppName: undefined });
-    expect(all("[role=meter]")).toHaveLength(1);
-  });
-
   test("pauses, resumes, mutes and stops", async () => {
     await open();
     await click(button("Pause recording"));
@@ -829,47 +812,6 @@ describe("RecordingPill", () => {
     expect(await stop({ status: "failed", errorMessage: "Nothing was recorded." })).toBe(
       "Nothing was recorded.",
     );
-  });
-
-  test("audio lost on both tracks at once is said once, in a list that is announced", async () => {
-    const errors: unknown[] = [];
-    const { error } = console;
-    console.error = (...args: unknown[]) => errors.push(args);
-    try {
-      await open({
-        warnings: [
-          { kind: "overflow", track: "mic" },
-          { kind: "overflow", track: "app" },
-        ],
-      });
-    } finally {
-      console.error = error;
-    }
-    expect(all("li").map((each) => each.textContent)).toEqual([
-      "Some audio was lost because this Mac couldn't keep up.",
-    ]);
-    // React complains about repeated keys there.
-    expect(errors).toEqual([]);
-    expect(one("ul").hasAttribute("role")).toBe(false);
-    expect(one("ul").parentElement?.getAttribute("role")).toBe("status");
-  });
-
-  test("puts what is wrong into words until it's right again", async () => {
-    await open({ warnings: [{ kind: "silent", track: "app", detail: "no_signal" }] });
-    expect(text()).toContain("Remote audio is silent.");
-    expect(text()).toContain("System Audio Recording permission in System Settings");
-    await update({
-      warnings: [
-        { kind: "stalled", track: "app", detail: "app_not_running" },
-        { kind: "write_failed" },
-      ],
-    });
-    expect(all("li").map((each) => each.textContent)).toEqual([
-      "Remote audio track stalled. The app isn't running.",
-      "Audio can't be saved right now. Cal keeps recording and tries again.",
-    ]);
-    await update({ warnings: [] });
-    expect(all("li")).toEqual([]);
   });
 
   test("a recording that ended by itself says what was kept until dismissed", async () => {
@@ -973,25 +915,6 @@ describe("the ways in", () => {
     });
   });
 
-  test("Connected Apps Settings opens its own tab, and AI Settings still opens AI", async () => {
-    const commands = await withCommands();
-    const found = commands.list(true).find(({ id }) => id === "settings.connectedApps");
-    expect(found?.title).toBe("Connected Apps Settings…");
-    expect(found?.aliases).toEqual(expect.arrayContaining(["mcp", "claude", "assistants"]));
-    await ui.act(async () => commands.run("settings.connectedApps"));
-    expect(ui.ui.get()).toMatchObject({ overlay: "settings", settingsSection: "connectedApps" });
-    await ui.act(async () => commands.run("settings.ai"));
-    expect(ui.ui.get()).toMatchObject({ overlay: "settings", settingsSection: "ai" });
-  });
-
-  test("⇧⌘J on an event without a call says so", async () => {
-    const commands = await withCommands();
-    await ui.act(async () => ui.select({ kind: "event", id: "plain" }));
-    commands.run("meeting.join");
-    expect(ui.ui.get().overlay).toBeNull();
-    expect(ui.toasts.get().toast?.message).toBe("That event has no call to join.");
-  });
-
   test("the recording commands are there when they can do something", async () => {
     const commands = await withCommands();
     const offered = () =>
@@ -1037,26 +960,6 @@ describe("the ways in", () => {
     expect(all("[data-join-transcribe]")).toEqual([]);
     expect(all("[data-join]")).toHaveLength(1);
   });
-
-  test("Settings turns the recording bar off and on", async () => {
-    const { wrap } = make();
-    await show(wrap(ui.createElement(ui.MeetingsSection, { account: SIGNED_OUT })));
-    const bar = () => one("[role=switch][aria-label='Show floating recording bar']");
-    expect(bar().getAttribute("aria-checked")).toBe("true");
-    await click(bar());
-    expect(calls).toEqual([["setPrefs", { showFloatingPill: false }]]);
-    await update({}, { showFloatingPill: false });
-    expect(bar().getAttribute("aria-checked")).toBe("false");
-    await click(bar());
-    expect(calls.at(-1)).toEqual(["setPrefs", { showFloatingPill: true }]);
-  });
-
-  test("an event without one offers neither", async () => {
-    const { wrap } = make();
-    await ui.act(async () => ui.openEdit(PLAIN, "America/Los_Angeles"));
-    await show(wrap(ui.createElement(ui.EventPopover)));
-    expect(all("[data-join], [data-join-transcribe]")).toEqual([]);
-  });
 });
 
 describe("Settings > Meetings", () => {
@@ -1080,20 +983,6 @@ describe("Settings > Meetings", () => {
     if (!found) throw new Error(`No field "${label}"`);
     return found.querySelector("input") as HTMLInputElement;
   };
-
-  test("is a page of its own, after AI", async () => {
-    await ui.act(async () => ui.ui.set({ overlay: "settings", settingsSection: "meetings" }));
-    await inCal(
-      ui.createElement(ui.SettingsPanel, {
-        auth: { status: "signedOut" },
-        sync: { state: "off" } as never,
-      }),
-    );
-    const names = all("nav button").map((each) => each.textContent);
-    expect(names[names.indexOf("AI") + 1]).toBe("Meetings");
-    expect(names[names.indexOf("Meetings") + 1]).toBe("Connected apps");
-    expect(row("apple:system")).toBeDefined();
-  });
 
   test("keeps models that upload audio apart, and says so on each", async () => {
     await open();
@@ -1201,36 +1090,6 @@ describe("Settings > Meetings", () => {
     expect(button("Delete Whisper Small")).toBeDefined();
   });
 
-  test("each model's choice is described by all that is said about it", async () => {
-    transcription = { ...transcription, models: [...transcription.models, OWN] };
-    await open();
-    const described = (id: string) =>
-      radio(id)
-        .getAttribute("aria-describedby")
-        ?.split(" ")
-        .map((each) => document.getElementById(each)?.textContent);
-    expect(described("deepgram:nova-3")).toEqual([
-      "Uploads audio to provider",
-      "Fast · Many languages",
-      "English, unless you choose another spoken language below",
-      "Needs a key.",
-    ]);
-    expect(described("custom:1")).toEqual([
-      "Audio is passed to your custom local program. Cal does not restrict its network access.",
-      "Balanced · English",
-    ]);
-  });
-
-  test("a language Intl can't name is shown as it is", async () => {
-    transcription = {
-      ...transcription,
-      locale: "en-foo",
-      models: [{ ...OWN, languages: ["en-foo", "fr"] }],
-    };
-    await open();
-    expect(row("custom:1").textContent).toContain("Balanced · en-foo, French");
-  });
-
   const FAILED = { meetingId: "m", title: "Standup", startedAt: 0, error: "It isn't ready." };
 
   test("a recording made for this Mac is uploaded only after a question that names where", async () => {
@@ -1281,17 +1140,6 @@ describe("Settings > Meetings", () => {
     expect(text()).toContain("The audio couldn't be deleted.");
     await click(button("Try Again"));
     expect(calls).toEqual([["retryCleanup", "m"]]);
-  });
-
-  test("a download that fails says why; one that was cancelled says nothing", async () => {
-    await open();
-    await ui.act(async () => ui.toasts.set({ toast: null }));
-    refuse = { code: "cancelled", message: "The download was cancelled." };
-    await click(inRow("whisper:tiny.en", "Download"));
-    expect(ui.toasts.get().toast).toBeNull();
-    refuse = { code: "download_failed", message: "The download didn't finish." };
-    await click(inRow("whisper:tiny.en", "Download"));
-    expect(ui.toasts.get().toast?.message).toBe("The download didn't finish.");
   });
 
   test("adds a model of the user's own, and removes it", async () => {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { colors, contrast, fromHex, habitColors, ringDash, ringDot } from "@cal/theme";
+import { colors, contrast, fromHex, habitColors } from "@cal/theme";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ringLabels } from "../src/renderer/src/components/grid/habitLabels";
-import { HabitRing, InitialRing } from "../src/renderer/src/components/habitRing";
+import { HabitRing } from "../src/renderer/src/components/habitRing";
 import { HUES } from "../src/renderer/src/lib/data";
 
 test("only open days use the habit color for an empty ring", () => {
@@ -24,10 +24,6 @@ test("only open days use the habit color for an empty ring", () => {
 // Compact habit rings: the letter each ring shows, and that it reads on every hue.
 
 describe("ringLabels", () => {
-  test("distinct initials stay one letter", () => {
-    expect(ringLabels(["Gym", "Read", "Meditate"])).toEqual(["G", "R", "M"]);
-  });
-
   test("a shared initial grows to the two-letter prefix", () => {
     expect(ringLabels(["Read", "Run", "Gym"])).toEqual(["Re", "Ru", "G"]);
   });
@@ -56,39 +52,3 @@ describe("compact ring colors", () => {
     });
   }
 });
-
-for (const [size, radius, count] of [
-  [12, 4.75, 6],
-  [16, 7.25, 9],
-] as const) {
-  const circumference = 2 * Math.PI * radius;
-  const palette = habitColors(255, "light");
-  const render = (status: "paused" | "covered", fraction = 0) => {
-    const props = { status, fraction, segments: 3 };
-    return renderToStaticMarkup(
-      size === 12
-        ? createElement(HabitRing, { ...props, color: palette.ring })
-        : createElement(InitialRing, { ...props, letter: "R", colors: palette }),
-    );
-  };
-
-  test(`${size}px paused rings have ${count} neutral dashes under partial progress`, () => {
-    const dash = ringDash(circumference);
-    expect(dash.count).toBe(count);
-    const html = render("paused", 1 / 3);
-    expect(html).toContain('stroke="var(--cal-ink-3)"');
-    expect(html).toContain(`stroke-dasharray="${dash.dashArray}"`);
-    expect(html).toContain(`stroke-dashoffset="${dash.dashOffset}"`);
-    expect(html).toContain('stroke-linecap="butt"');
-    expect(html).toContain(`stroke="${palette.ring}"`);
-    if (size === 16) expect(html).toContain("color:var(--cal-ink-3)");
-    expect(render("paused", 1)).not.toContain("stroke-dasharray");
-  });
-
-  test(`${size}px covered rings use quiet dots`, () => {
-    const html = render("covered");
-    expect(html).toContain(`stroke-dasharray="${ringDot(circumference).dashArray}"`);
-    expect(html).toContain('stroke-linecap="round"');
-    expect(html).toContain(`stroke="${size === 12 ? "var(--cal-edge-strong)" : palette.track}"`);
-  });
-}

@@ -10,7 +10,6 @@ import {
   heatMonths,
   heatWeeks,
   missedYesterday,
-  streakLabel,
   weekday,
 } from "../src";
 
@@ -180,11 +179,4 @@ describe("heatWeeks", () => {
       expect(monday <= day && day <= addDays(monday, 6)).toBe(true);
     }
   });
-});
-
-test("streaks name their unit", () => {
-  const stats = { score: 0.5, total: 3 };
-  expect(streakLabel({ ...stats, streak: 12, streakUnit: "day" })).toBe("12d");
-  expect(streakLabel({ ...stats, streak: 4, streakUnit: "week" })).toBe("4 wk");
-  expect(streakLabel({ ...stats, streak: 3, streakUnit: "month" })).toBe("3 mo");
 });

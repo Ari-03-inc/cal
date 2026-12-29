@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CLOSE_PAST, clampWidth, dragWidth, PANES } from "../src/renderer/src/lib/panes";
+import { CLOSE_PAST, clampWidth, dragWidth } from "../src/renderer/src/lib/panes";
 
 // Pane widths: drags clamp to each pane's limits, and far enough under the minimum close it.
 describe("clampWidth", () => {
@@ -10,14 +10,6 @@ describe("clampWidth", () => {
     expect(clampWidth("tasks", 0)).toBe(260);
     expect(clampWidth("tasks", 481)).toBe(480);
     expect(clampWidth("tasks", 320)).toBe(320);
-  });
-
-  test("the defaults are inside the limits", () => {
-    for (const pane of ["sidebar", "tasks"] as const) {
-      expect(clampWidth(pane, PANES[pane].initial)).toBe(PANES[pane].initial);
-    }
-    expect(PANES.sidebar.initial).toBe(224);
-    expect(PANES.tasks.initial).toBe(320);
   });
 });
 

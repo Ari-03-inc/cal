@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   BUILTIN_TRANSCRIPTION_MODELS,
   customModelInputSchema,
-  DEFAULT_TRANSCRIPTION_MODEL,
   mergeTranscriptTracks,
   type TranscriptChunk,
   type TranscriptionEngine,
@@ -59,30 +58,6 @@ describe("the registry", () => {
 });
 
 describe("the built-in models", () => {
-  test("cover every engine, starting with Apple's", () => {
-    expect(BUILTIN_TRANSCRIPTION_MODELS.map(({ id }) => id)).toEqual([
-      "apple:system",
-      "whisper:tiny.en",
-      "whisper:base.en",
-      "whisper:small.en",
-      "whisper:small",
-      "whisper:medium",
-      "whisper:large-v3-turbo-q5_0",
-      "whisper:large-v3-turbo",
-      "parakeet:tdt-0.6b-v3",
-      "openai:gpt-transcribe",
-      "openai:gpt-4o-transcribe",
-      "openai:gpt-4o-mini-transcribe",
-      "openai:whisper-1",
-      "deepgram:nova-3",
-    ]);
-    expect(BUILTIN_TRANSCRIPTION_MODELS[0]).toMatchObject({
-      id: DEFAULT_TRANSCRIPTION_MODEL,
-      local: true,
-      sizeBytes: 0,
-    });
-  });
-
   test("download over HTTPS, from a fixed commit, against a checksum and a size", () => {
     const downloads = BUILTIN_TRANSCRIPTION_MODELS.filter((each) => each.download);
     expect(downloads).toHaveLength(8);

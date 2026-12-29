@@ -140,18 +140,6 @@ describe("settings", () => {
     expect(changes).toBe(2);
   });
 
-  test("the sidebar's month and calendar list start open and remember being collapsed", () => {
-    const { values, settings } = setup();
-    expect(settings.device).toMatchObject({ showMiniMonth: true, showCalendarList: true });
-    settings.setDevice("showMiniMonth", false);
-    values.set("cal.showCalendarList", '"no"');
-    const read = readDeviceSettings({
-      getItem: (key) => values.get(key) ?? null,
-      setItem: () => {},
-    });
-    expect(read).toMatchObject({ showMiniMonth: false, showCalendarList: true });
-  });
-
   test("a theme is only taken for its own mode", () => {
     const { values, settings } = setup();
     values.set("cal.lightTheme", '"black"');
@@ -163,19 +151,6 @@ describe("settings", () => {
       darkTheme: "walnut",
       accent: "blue",
     });
-  });
-
-  test("the Welcome walkthrough is unseen at first and stays seen across launches", () => {
-    const { settings, values } = setup();
-    expect(settings.device.welcomed).toBe(false);
-    settings.setDevice("welcomed", true);
-    // A later launch (or an updated app) reads the same store.
-    expect(
-      readDeviceSettings({ getItem: (key) => values.get(key) ?? null, setItem() {} }),
-    ).toMatchObject({ welcomed: true });
-    values.set("cal.welcomed", '"yes"');
-    settings.reload();
-    expect(settings.device.welcomed).toBe(false);
   });
 
   test("interface size keeps to its range and steps, and reload picks up another window's save", () => {

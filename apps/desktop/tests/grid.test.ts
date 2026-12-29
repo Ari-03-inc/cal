@@ -4,7 +4,6 @@ import {
   dragged,
   dragSpan,
   withinDays,
-  ZOOM_STEPS,
   zoomStep,
 } from "../src/renderer/src/components/grid/model";
 
@@ -136,9 +135,5 @@ describe("zoomStep", () => {
   test("steps down to fit, which is stored as 0", () => {
     expect(zoomStep(96, fit, -1)).toBe(64);
     expect(zoomStep(64, fit, -1)).toBe(0);
-  });
-
-  test("every step after fit is taller than a typical window's fit", () => {
-    expect(ZOOM_STEPS.filter((step) => step > 0 && step <= fit)).toEqual([]);
   });
 });

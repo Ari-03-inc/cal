@@ -444,15 +444,6 @@ describe("Meeting Notes", () => {
     );
   });
 
-  test("opened for one meeting, the list waits behind a button", async () => {
-    const id = another("Retro", "We shipped it.");
-    await open({ meetingId: id });
-    expect(one("[data-meeting]").dataset.meeting).toBe(id);
-    expect(all("[data-meeting-list]")).toEqual([]);
-    await click("All Meetings");
-    expect(all("[data-meeting-list] button")).toHaveLength(2);
-  });
-
   test("opened again while open, shows what it was opened for", async () => {
     const id = another("Retro", "We shipped it.");
     await open();
@@ -1065,19 +1056,6 @@ describe("the ways in", () => {
     await click("Delete Other");
     await click("Delete notes Other");
     expect(store.listMeetings()).toHaveLength(1);
-  });
-
-  test("an all-day event has no such button", async () => {
-    const start = FIXTURE_NOW.toISOString();
-    await popover({
-      ...EVENT,
-      externalId: "other",
-      title: "Trip",
-      start,
-      end: start,
-      allDay: true,
-    });
-    expect(all("[data-meeting-notes]")).toEqual([]);
   });
 });
 

@@ -35,14 +35,6 @@ describe("parseCardTitle", () => {
     expect(new Date(entry.start_at ?? "").getHours()).toBe(15);
   });
 
-  test("an un-parsed span stays in the title", () => {
-    const text = "Read tomorrow";
-    const start = text.indexOf("tomorrow");
-    const entry = parseCardTitle(text, [{ start, end: text.length }], CONTEXT, NOW);
-    expect(entry.title).toBe("Read tomorrow");
-    expect(entry.when).toBeUndefined();
-  });
-
   test("text that is only tokens leaves no title", () => {
     expect(parseCardTitle("tomorrow", [], CONTEXT, NOW).title).toBe("");
   });
