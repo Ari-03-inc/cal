@@ -60,7 +60,7 @@ describe("the registry", () => {
 describe("the built-in models", () => {
   test("download over HTTPS, from a fixed commit, against a checksum and a size", () => {
     const downloads = BUILTIN_TRANSCRIPTION_MODELS.filter((each) => each.download);
-    expect(downloads).toHaveLength(8);
+    expect(downloads).toHaveLength(26);
     for (const { download, sizeBytes, ramMb } of downloads) {
       expect(download?.url).toMatch(
         /^https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[0-9a-f]{40}\//,
@@ -68,16 +68,16 @@ describe("the built-in models", () => {
       expect(download?.url.endsWith(`/${download.filename}`)).toBe(true);
       expect(download?.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(download?.filename).toMatch(/^[\w.-]+$/);
-      expect(sizeBytes).toBeGreaterThan(50_000_000);
+      expect(sizeBytes).toBeGreaterThan(30_000_000);
       expect(ramMb).toBeGreaterThan(0);
     }
-    expect(new Set(downloads.map((each) => each.download?.sha256)).size).toBe(8);
+    expect(new Set(downloads.map((each) => each.download?.sha256)).size).toBe(26);
+    expect(new Set(downloads.map((each) => each.download?.filename)).size).toBe(26);
   });
 
   test("say so whenever audio leaves the device", () => {
     for (const each of BUILTIN_TRANSCRIPTION_MODELS) {
       expect(each.local).toBe(each.family !== "cloud");
-      expect(each.requiresCloudAuth !== undefined).toBe(!each.local);
     }
   });
 });
@@ -97,7 +97,9 @@ describe("models their provider turns off", () => {
       expect(description).toContain("OpenAI turns it off on February 26, 2027.");
       expect(registry.currentModelId(id, day - 1)).toBe(id);
       expect(registry.currentModelId(id, day)).toBe("openai:gpt-transcribe");
-      expect(registry.getModel("openai:gpt-transcribe")?.engineId).toBe(engineId);
+      // Another service was never agreed to, and one that is going too is no stand-in.
+      expect(registry.getModel("openai:gpt-transcribe")).toMatchObject({ engineId });
+      expect(registry.getModel("openai:gpt-transcribe")?.retires).toBeUndefined();
     }
     expect(registry.currentModelId("deepgram:nova-3", day)).toBe("deepgram:nova-3");
     expect(registry.currentModelId("nobody", day)).toBe("nobody");
@@ -108,11 +110,11 @@ test("windows learn what an engine needs, and nothing that runs it", () => {
   const registry = new TranscriptionEngineRegistry([]);
   const customSpec = { weightsRequired: true, runnerRequired: false, hint: "Bring weights." };
   registry.registerEngine({ ...engine("moonshine"), customSpec });
-  registry.registerEngine({ ...engine("cloud"), local: false, customSpec });
+  registry.registerEngine({ ...engine("cloud"), local: false, keyFrom: "own", customSpec });
   registry.registerEngine(engine("plain"));
   expect(registry.describeEngines()).toEqual([
     { id: "moonshine", displayName: "moonshine", local: true, customSpec },
-    { id: "cloud", displayName: "cloud", local: false, customSpec },
+    { id: "cloud", displayName: "cloud", local: false, keyFrom: "own", customSpec },
     { id: "plain", displayName: "plain", local: true },
   ]);
   expect(registry.customSpec("moonshine")).toEqual(customSpec);

@@ -1092,7 +1092,8 @@ describe("calls from a window", () => {
     for (const bad of [null, true, { confirmCloudUpload: "yes" }])
       expect(await refused("retryTranscription", "id", "model", bad)).toBe("invalid_input");
     for (const bad of [undefined, "", "short", "with space inside", "line\nbreak-key", 4])
-      expect(await refused("setDeepgramKey", bad)).toBe("invalid_input");
+      expect(await refused("setTranscriptionKey", "deepgram", bad)).toBe("invalid_input");
+    expect(await refused("setTranscriptionKey", undefined, "a-good-key")).toBe("invalid_input");
     for (const bad of [null, {}, { displayName: "a", weightsPath: "model.bin" }])
       expect(await refused("registerCustomModel", bad)).toBe("invalid_input");
     for (const bad of [

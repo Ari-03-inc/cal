@@ -1,11 +1,9 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import type {
   EngineAvailability,
-  FetchLike,
   TranscriptChunk,
   TranscriptionCall,
   TranscriptionEngine,
@@ -14,12 +12,17 @@ import type {
 import { isObject } from "../../ai/input";
 import { type CalAudio, CalAudioError } from "../../calaudio";
 import { TranscriptionError } from "../errors";
+import { cancelled, chunk, languageOf, list, parseJson, unreadable } from "./chunks";
+import { type CloudOptions, createCloudEngines } from "./cloud";
 import type { ModelManager } from "./models";
+import { isProgram, programEnv } from "./programs";
+import { createTranscribeCpp, type RunLines } from "./transcribeCpp";
 
 /*
- * What runs a model on one WAV file: Apple's recognizer through calaudio, programs on this
- * Mac, and two services the audio is uploaded to with the user's own key. Programs are
- * always run directly with a list of arguments, never through a shell.
+ * What runs a model on one WAV file: Apple's recognizer through calaudio, the engine that
+ * comes with Cal (./transcribeCpp), programs on this Mac, and the services audio is uploaded
+ * to (./cloud). Programs are always run directly with a list of arguments, never through a
+ * shell.
  */
 
 // Runs a program for what it prints; rejects if it fails.
@@ -31,7 +34,6 @@ export type RunFile = (
 
 // Far longer than 30 seconds of audio takes on any Mac.
 const RUN_TIMEOUT_MS = 10 * 60_000;
-const UPLOAD_TIMEOUT_MS = 2 * 60_000;
 const MAX_OUTPUT = 32_000_000;
 
 const runFile: RunFile = (file, args, { cwd, signal }) =>
@@ -47,88 +49,27 @@ const runFile: RunFile = (file, args, { cwd, signal }) =>
         timeout: RUN_TIMEOUT_MS,
         killSignal: "SIGKILL",
         maxBuffer: MAX_OUTPUT,
-        // Only what a program needs to run: Cal's own environment stays Cal's.
-        env: {
-          PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
-          HOME: homedir(),
-          TMPDIR: cwd,
-          LANG: "en_US.UTF-8",
-        },
+        env: programEnv(cwd),
       },
       (error, stdout, stderr) => (error ? reject(error) : resolve({ stdout, stderr })),
     );
   });
 
-const isProgram = (path: string) => {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
 const HOMEBREW = ["/opt/homebrew/bin", "/usr/local/bin"];
 
-export interface EngineOptions {
+export interface EngineOptions extends CloudOptions {
   audio: Pick<CalAudio, "appleSpeechStatus" | "transcribeApple">;
   models: Pick<ModelManager, "files">;
-  // Throws when there is none, saying what to do about it. Read for each file, so a key that
-  // is removed stops the uploads.
-  openAiKey(): string;
-  openAiAvailability(): EngineAvailability;
-  deepgramKey(): string | undefined;
-  fetch?: FetchLike;
+  // The engine that comes with Cal.
+  transcribeCpp: string;
   run?: RunFile;
+  runLines?: RunLines;
   // Where to look for each engine's program before the usual places.
   runners?: { whisper?: string; parakeet?: string };
   // The usual places; tests use their own.
   searchDirs?: readonly string[];
 }
 
-const cancelled = () => new TranscriptionError("cancelled", "The transcription was stopped.");
-const unreadable = () =>
-  new TranscriptionError("invalid_output", "The transcription engine's answer couldn't be read.");
-
-const time = (value: unknown, scale: number) => {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw unreadable();
-  return Math.round(value * scale);
-};
-
-/**
- * One line of a transcript, moved to its place in the recording. `scale` turns the engine's
- * times into milliseconds. Throws when its times or text aren't what they should be.
- */
-function chunk(
-  { speaker, startOffsetMs }: TranscriptionCall,
-  said: { start: unknown; end: unknown; text: unknown; confidence?: unknown },
-  scale = 1,
-): TranscriptChunk {
-  const { start, end, text, confidence } = said;
-  if (typeof text !== "string") throw unreadable();
-  return {
-    speaker,
-    startMs: startOffsetMs + time(start, scale),
-    endMs: startOffsetMs + time(end, scale),
-    text,
-    ...(typeof confidence === "number" && confidence >= 0 && confidence <= 1 && { confidence }),
-  };
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw unreadable();
-  }
-}
-const list = (value: unknown): Record<string, unknown>[] => {
-  if (!Array.isArray(value) || !value.every(isObject)) throw unreadable();
-  return value;
-};
-
-// "en" for "en-US".
-const languageOf = (tag: string) => tag.split("-")[0]?.toLowerCase() ?? tag;
 // The one language a model knows, if it is only one.
 const onlyLanguage = ({ languages }: TranscriptionModelDescriptor) =>
   languages.length === 1 && languages[0] !== "multilingual" ? languages[0] : undefined;
@@ -191,13 +132,7 @@ export function createTranscriptionEngines(
   // The language set in Settings, which decides what Apple's recognizer needs installed.
   locale: () => string | null,
 ): TranscriptionEngine[] {
-  const {
-    audio,
-    models,
-    runners = {},
-    run = runFile,
-    fetch = (url, init) => globalThis.fetch(url, init),
-  } = options;
+  const { audio, models, runners = {}, run = runFile } = options;
 
   const find = (configured: string | undefined, ...names: string[]) => {
     const dirs = options.searchDirs ?? [
@@ -269,47 +204,6 @@ export function createTranscriptionEngines(
       );
     } finally {
       await rm(dir, { recursive: true, force: true });
-    }
-  }
-
-  // Uploads to a service and returns its JSON. `fetch` never follows a redirect, which could
-  // take the key and the audio somewhere else.
-  async function upload(
-    service: string,
-    { signal }: TranscriptionCall,
-    url: string,
-    init: RequestInit,
-  ) {
-    const limit = AbortSignal.timeout(UPLOAD_TIMEOUT_MS);
-    try {
-      const response = await fetch(url, {
-        ...init,
-        method: "POST",
-        redirect: "error",
-        signal: signal ? AbortSignal.any([signal, limit]) : limit,
-      });
-      const { status } = response;
-      if (!response.ok) {
-        await response.body?.cancel();
-        if (status === 401 || status === 403)
-          throw new TranscriptionError("auth_invalid", `${service} didn't accept your API key.`);
-        if (status === 429)
-          throw new TranscriptionError(
-            "rate_limited",
-            `${service} is getting too many requests, or your account is out of credit.`,
-            true,
-          );
-        throw new TranscriptionError(
-          "provider_error",
-          `${service} couldn't transcribe this recording.`,
-          status === 408 || status >= 500,
-        );
-      }
-      return parseJson(await response.text());
-    } catch (error) {
-      if (signal?.aborted) throw cancelled();
-      if (error instanceof TranscriptionError) throw error;
-      throw new TranscriptionError("network", `Cal couldn't reach ${service}.`, true);
     }
   }
 
@@ -471,87 +365,18 @@ export function createTranscriptionEngines(
       }),
   };
 
-  const openAi: TranscriptionEngine = {
-    id: "openai_audio",
-    displayName: "OpenAI",
-    local: false,
-    availability: async () => options.openAiAvailability(),
-    async transcribe(call) {
-      const { model, wavPath, durationMs, signal } = call;
-      if (signal?.aborted) throw cancelled();
-      const name = model.id.slice(model.id.indexOf(":") + 1);
-      // Only whisper-1 gives times; the API refuses to for the GPT models.
-      const timed = name === "whisper-1";
-      const body = new FormData();
-      body.append("file", new Blob([await readFile(wavPath)], { type: "audio/wav" }), "audio.wav");
-      body.append("model", name);
-      body.append("response_format", timed ? "verbose_json" : "json");
-      if (timed) body.append("timestamp_granularities[]", "segment");
-      // gpt-transcribe takes a list of languages, and refuses the field the others take.
-      if (call.locale)
-        body.append(
-          name === "gpt-transcribe" ? "languages[]" : "language",
-          languageOf(call.locale),
-        );
-      const answer = await upload(
-        "OpenAI",
-        call,
-        "https://api.openai.com/v1/audio/transcriptions",
-        {
-          headers: { Authorization: `Bearer ${options.openAiKey()}` },
-          body,
-        },
-      );
-      if (!isObject(answer)) throw unreadable();
-      if (!timed) return [chunk(call, { start: 0, end: durationMs, text: answer.text })];
-      return list(answer.segments).map(({ start, end, text }) =>
-        chunk(call, { start, end, text }, 1000),
-      );
-    },
-  };
-
-  const deepgram: TranscriptionEngine = {
-    id: "deepgram",
-    displayName: "Deepgram",
-    local: false,
-    availability: async () =>
-      options.deepgramKey() ? ready : missing("Needs a Deepgram API key."),
-    async transcribe(call) {
-      const { model, wavPath, durationMs, signal } = call;
-      if (signal?.aborted) throw cancelled();
-      const url = new URL("https://api.deepgram.com/v1/listen");
-      url.searchParams.set("model", model.id.slice(model.id.indexOf(":") + 1));
-      url.searchParams.set("smart_format", "true");
-      url.searchParams.set("utterances", "true");
-      if (call.locale) url.searchParams.set("language", languageOf(call.locale));
-      const audioBytes = await readFile(wavPath);
-      const apiKey = options.deepgramKey();
-      if (!apiKey)
-        throw new TranscriptionError(
-          "auth_missing",
-          "Add a Deepgram API key in Settings > Meetings.",
-        );
-      const answer = await upload("Deepgram", call, url.href, {
-        headers: { Authorization: `Token ${apiKey}`, "Content-Type": "audio/wav" },
-        body: new Uint8Array(audioBytes),
-      });
-      const results = isObject(answer) ? answer.results : undefined;
-      if (!isObject(results)) throw unreadable();
-      if (results.utterances !== undefined)
-        return list(results.utterances).map(({ start, end, transcript, confidence }) =>
-          chunk(call, { start, end, text: transcript, confidence }, 1000),
-        );
-      // Without utterances there is only each channel's whole text.
-      return list(results.channels).flatMap(({ alternatives }) =>
-        list(alternatives)
-          .slice(0, 1)
-          .map(({ transcript, confidence }) =>
-            chunk(call, { start: 0, end: durationMs, text: transcript, confidence }),
-          ),
-      );
-    },
-  };
-
   // The order Settings offers them in.
-  return [apple, custom, whisper, parakeet, openAi, deepgram];
+  return [
+    apple,
+    createTranscribeCpp({
+      program: options.transcribeCpp,
+      models,
+      locale,
+      runLines: options.runLines,
+    }),
+    custom,
+    whisper,
+    parakeet,
+    ...createCloudEngines(options),
+  ];
 }

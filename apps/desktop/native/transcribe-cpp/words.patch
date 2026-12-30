@@ -1,0 +1,35 @@
+--- a/examples/cli/asr.cpp
++++ b/examples/cli/asr.cpp
+@@ -98,6 +98,24 @@
+     return out;
+ }
+ 
++// Cal: the ",\"words\":[...]" fragment, for models that time each word.
++std::string words_json(const transcribe_session * ctx) {
++    const transcribe_timestamp_kind kind = transcribe_returned_timestamp_kind(ctx);
++    if (kind != TRANSCRIBE_TIMESTAMPS_WORD && kind != TRANSCRIBE_TIMESTAMPS_TOKEN) {
++        return {};
++    }
++    std::string out = ",\"words\":[";
++    for (int i = 0; i < transcribe_n_words(ctx); ++i) {
++        struct transcribe_word word;
++        transcribe_word_init(&word);
++        (void) transcribe_get_word(ctx, i, &word);
++        out += (i > 0 ? ",{\"start\":" : "{\"start\":") + std::to_string(word.t0_ms) +
++               ",\"end\":" + std::to_string(word.t1_ms) + ",\"text\":\"" +
++               json_escape(word.text != nullptr ? word.text : "") + "\"}";
++    }
++    return out + "]";
++}
++
+ // Batch variant: segments JSON for utterance `i` of a transcribe_run_batch
+ // result, using the indexed transcribe_batch_* accessors.
+ std::string batch_segments_json(const transcribe_session * ctx, int i) {
+@@ -621,6 +639,7 @@
+                 std::string       segments = segments_json(ctx);
+                 segments += speakers_json(ctx);
+                 segments += raw_text_json(transcribe_raw_text(ctx), text);
++                segments += words_json(ctx);
+                 std::string err_field;
+                 if (run_st != TRANSCRIBE_OK) {
+                     err_field = ",\"error\":\"";

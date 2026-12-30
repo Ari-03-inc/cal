@@ -14,12 +14,16 @@ A keyboard-first calendar, task manager, habit tracker, and auto-scheduler for M
 - `packages/domain`, `packages/nlp`, `packages/scheduler`: dates and task rules, Quick Entry parsing, and the deterministic auto-scheduler.
 - `packages/theme`: design tokens compiled to CSS for both apps. `packages/calendar-source`: device calendar types. `packages/fixtures`: the seeded week used for screenshots.
 
+## Local transcription models
+
+`native/transcribe-cpp` builds [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT), which runs the models people download in Settings > Meetings. Cal ships none of them. They are made by Cohere, OpenAI (Whisper) and Alibaba (Qwen), under Apache-2.0; NVIDIA (Parakeet under CC-BY-4.0, Nemotron under OpenMDW-1.1); Moondream (Parakeet Ultra, CC-BY-4.0); and Moonshine AI (MIT).
+
 ## Development
 
 ```sh
 bun install
 bun run dev:backend          # convex dev, run from packages/backend
-bun --cwd apps/desktop dev   # the Mac app (builds calkit first)
+bun --cwd apps/desktop dev   # the Mac app (builds its helpers first, which needs Xcode and CMake)
 bun --cwd apps/mobile ios    # the iPhone app in the simulator (Expo Go)
 bun run check                # Biome lint + format (writes fixes)
 bun run typecheck

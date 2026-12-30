@@ -536,6 +536,32 @@ export const scenes: Scene[] = [
     keys: ["Meta+,"],
     click: "[data-section=meetings]",
   },
+  // Families of local models, one of them open besides the one in use, and a service's key.
+  ...[false, true].map(
+    (dark): Scene => ({
+      name: `settings-meetings-models${dark ? "-dark" : ""}`,
+      dark,
+      steps: [
+        { press: "Meta+," },
+        { click: "[data-section=meetings]" },
+        { click: "h4 button:has-text('Whisper')" },
+        { reveal: "h3:has-text('Local transcription')" },
+      ],
+    }),
+  ),
+  ...[false, true].map(
+    (dark): Scene => ({
+      name: `settings-meetings-cloud${dark ? "-dark" : ""}`,
+      dark,
+      steps: [
+        { press: "Meta+," },
+        { click: "[data-section=meetings]" },
+        { click: "h4 button:has-text('Deepgram')" },
+        { click: "button[aria-label='Add key for Deepgram']" },
+        { reveal: "h3:has-text('Cloud transcription')" },
+      ],
+    }),
+  ),
   {
     name: "settings-meetings-notes",
     steps: [

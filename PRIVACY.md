@@ -1,6 +1,6 @@
 # Cal privacy policy
 
-Last updated December 24, 2026.
+Last updated December 30, 2026.
 
 Cal is a calendar, task manager and habit tracker for Mac, iPhone and iPad. This policy explains what Cal stores and where it goes.
 
@@ -69,7 +69,7 @@ Turning the switch off, or using "Clear now" under Details, stops the uploads fo
 
 On the Mac, Cal can record a meeting when you start a recording. It records your microphone and, if you choose it, the sound of one app or of the whole Mac. Recordings, transcripts and notes are kept on that Mac. Tell the people you record, and follow the law where you are.
 
-**Transcripts.** By default, speech is turned into text on your Mac, and no audio leaves it. You can instead choose a cloud model from OpenAI or Deepgram, with your own API key. Your Mac then sends the audio of the meetings you record directly to that service, never through Cal's servers. Cal asks before it uploads a recording you made for a model on your Mac. If you add your own transcription program, Cal passes it the audio and can't control what it does with it.
+**Transcripts.** By default, speech is turned into text on your Mac, and no audio leaves it. You can instead choose a cloud model from OpenAI, Deepgram, xAI, Groq, ElevenLabs or AssemblyAI, with your own API key. Your Mac then sends the audio of the meetings you record directly to that service, never through Cal's servers, and what it keeps is under its own terms and privacy policy. Keys you add in Settings > Meetings are kept on that Mac, encrypted, sent only to the service they are for, and removed there: turning off AI or removing its accounts leaves them. If you download a model that runs on your Mac, it comes from Hugging Face, which sees your IP address as any website does, and nothing of yours is sent with it. Cal asks before it uploads a recording you made for a model on your Mac. If you add your own transcription program, Cal passes it the audio and can't control what it does with it.
 
 **Audio.** Cal deletes a recording's audio once its transcript is saved, unless you turn that off in Settings > Meetings. If transcription fails, the audio is kept for up to 24 hours so you can try again, then deleted. With that setting off, the audio stays on that Mac until you delete the meeting.
 

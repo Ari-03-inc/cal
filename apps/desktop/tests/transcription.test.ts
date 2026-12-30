@@ -17,8 +17,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  BUILTIN_TRANSCRIPTION_MODELS,
   type CustomModelInput,
   type FetchLike,
+  type TranscriptChunk,
   type TranscriptionCall,
   TranscriptionEngineRegistry,
   type TranscriptionModelDescriptor,
@@ -29,10 +31,11 @@ import { createAiStore } from "../src/main/ai/store";
 import { createVault, type VaultCrypto } from "../src/main/ai/vault";
 import { type AppleSpeechStatus, type CalAudio, CalAudioError } from "../src/main/calaudio";
 import { openDatabase } from "../src/main/db";
-import { readAudioSegments } from "../src/main/meetings/audio";
+import { mayHaveSpeech, readAudioSegments } from "../src/main/meetings/audio";
 import { MeetingsError } from "../src/main/meetings/errors";
 import { createMeetingStore, type MeetingStore } from "../src/main/meetings/store";
 import { createTranscription, type TranscriptionService } from "../src/main/meetings/transcription";
+import { linesOf } from "../src/main/meetings/transcription/chunks";
 import {
   createTranscriptionEngines,
   type EngineOptions,
@@ -42,11 +45,13 @@ import {
   createModelManager,
   type ModelManagerOptions,
 } from "../src/main/meetings/transcription/models";
+import { createTranscribeCpp } from "../src/main/meetings/transcription/transcribeCpp";
 import type { TranscriptionState } from "../src/shared/meetings";
 
 const HOUR = 60 * 60_000;
 const OPENAI_KEY = "sk-proj-abcdefghijklmnop72F9";
 const DEEPGRAM_KEY = "dg-0123456789abcdef";
+const API_KEY = "key-0123456789abcdef";
 
 let base: string;
 let dataDir: string;
@@ -75,6 +80,21 @@ const program = (name: string) => {
   chmodSync(path, 0o755);
   return path;
 };
+
+/** A file like calaudio's: 16 kHz, mono, 16 bits. */
+const wav = (seconds: number, sample: (index: number) => number) => {
+  const data = Buffer.alloc(Math.round(seconds * 16_000) * 2);
+  for (let i = 0; i < data.length / 2; i++) data.writeInt16LE(Math.round(sample(i)), i * 2);
+  const header = Buffer.alloc(44);
+  header.write("RIFF\0\0\0\0WAVEfmt ", "latin1");
+  header.writeUInt32LE(16, 16);
+  header.write("data", 36, "latin1");
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+};
+// A tone that comes and goes like syllables, with a pause every other second.
+const spoken = (loudness: number) => (i: number) =>
+  Math.floor(i / 16_000) % 2 ? 0 : loudness * Math.sin(i / 5) * Math.abs(Math.sin(i / 1_500));
 
 const WEIGHTS = "the weights of a very small model";
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -106,9 +126,9 @@ describe("the model manager", () => {
       {
         audio: {} as CalAudio,
         models: { files: () => undefined },
-        openAiKey: () => "",
-        openAiAvailability: () => ({ available: false }),
-        deepgramKey: () => undefined,
+        transcribeCpp: "",
+        apiKey: () => "",
+        keyAvailability: () => ({ available: false }),
       },
       () => null,
     ))
@@ -649,9 +669,9 @@ describe("the engines", () => {
           transcribeApple: async () => ({ locale: "en-US", segments: [] }),
         },
         models: { files: () => ({ weightsPath: "/m/weights.bin", runnerPath: undefined }) },
-        openAiKey: () => OPENAI_KEY,
-        openAiAvailability: () => ({ available: true }),
-        deepgramKey: () => DEEPGRAM_KEY,
+        transcribeCpp: "/nowhere/transcribe-cli",
+        apiKey: () => API_KEY,
+        keyAvailability: () => ({ available: true }),
         searchDirs: [join(base, "bin")],
         run,
         fetch: async (url, init) => {
@@ -901,7 +921,7 @@ Tokens [0]:
     expect(sent?.init).toMatchObject({
       method: "POST",
       redirect: "error",
-      headers: { Authorization: `Bearer ${OPENAI_KEY}` },
+      headers: { Authorization: `Bearer ${API_KEY}` },
     });
     const body = sent?.init.body as FormData;
     expect(await (body.get("file") as File).text()).toBe("RIFF audio");
@@ -950,19 +970,139 @@ Tokens [0]:
       { speaker: "you", startMs: 31_000, endMs: 32_000, text: "Yes.", confidence: 0.9 },
     ]);
     expect(requests[0]?.url).toBe(
-      "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&utterances=true",
+      "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&utterances=true&mip_opt_out=true",
     );
     expect(requests[0]?.init.headers).toEqual({
-      Authorization: `Token ${DEEPGRAM_KEY}`,
+      Authorization: `Token ${API_KEY}`,
       "Content-Type": "audio/wav",
     });
     answer = () =>
       Response.json({ results: { channels: [{ alternatives: [{ transcript: "Yes" }] }] } });
     expect(await engine.transcribe(call(model))).toMatchObject([{ endMs: 60_000, text: "Yes" }]);
-    const without = engines({ deepgramKey: () => undefined })("deepgram");
-    expect((await without.availability()).available).toBe(false);
-    expect(await code(without.transcribe(call(model)))).toBe("auth_missing");
-    expect(requests).toHaveLength(2);
+  });
+
+  test("text a service gives without any times is never lost", async () => {
+    const whole: TranscriptChunk[] = [
+      { speaker: "you", startMs: 30_000, endMs: 60_000, text: "Yes" },
+    ];
+    const using = (engine: string, id: string) =>
+      engines()(engine).transcribe(call({ id, local: false }));
+    for (const segments of [undefined, null, [], [{ start: 0, end: 1, text: " " }]]) {
+      answer = () => Response.json({ text: "Yes", segments });
+      expect(await using("openai_audio", "openai:whisper-1")).toEqual(whole);
+      expect(await using("groq", "groq:whisper-large-v3")).toEqual(whole);
+    }
+    for (const utterances of [undefined, null, [], [{ start: 0, end: 1, transcript: " " }]]) {
+      const channels = [{ alternatives: [{ transcript: "Yes" }] }];
+      answer = () => Response.json({ results: { utterances, channels } });
+      expect(await using("deepgram", "deepgram:nova-3")).toEqual(whole);
+    }
+    // Nothing heard is still nothing, and no answer isn't.
+    answer = () => Response.json({ text: "" });
+    expect(await using("groq", "groq:whisper-large-v3")).toEqual([]);
+    answer = () => Response.json({});
+    expect(await code(using("groq", "groq:whisper-large-v3"))).toBe("invalid_output");
+  });
+
+  // What each of the others is sent, and how its answer is read.
+  const SERVICES: {
+    model: string;
+    url: string;
+    headers: Record<string, string>;
+    fields: string[];
+    answer: object;
+    heard: { startMs: number; endMs: number; text: string }[];
+  }[] = [
+    {
+      model: "xai:grok-voice-transcribe-2.0",
+      url: "https://api.grok.com/v1/stt",
+      headers: { Authorization: `Bearer ${API_KEY}` },
+      // The file must come last.
+      fields: ["model=grok-voice-transcribe-2.0", "language=pt", "format=true", "file=audio.wav"],
+      answer: { text: "Hi. Bye", words: [{ text: "Hi.", start: 0.5, end: 1 }] },
+      heard: [{ startMs: 30_500, endMs: 31_000, text: "Hi. Bye" }],
+    },
+    {
+      model: "groq:whisper-large-v3-turbo",
+      url: "https://api.groq.com/openai/v1/audio/transcriptions",
+      headers: { Authorization: `Bearer ${API_KEY}` },
+      fields: [
+        ...["file=audio.wav", "model=whisper-large-v3-turbo", "response_format=verbose_json"],
+        ...["timestamp_granularities[]=segment", "language=pt"],
+      ],
+      answer: { segments: [{ start: 1, end: 2, text: " Hi" }] },
+      heard: [{ startMs: 31_000, endMs: 32_000, text: " Hi" }],
+    },
+    {
+      model: "elevenlabs:scribe_v3",
+      url: "https://api.elevenlabs.io/v1/speech-to-text",
+      headers: { "xi-api-key": API_KEY },
+      fields: [
+        ...["model_id=scribe_v3", "language_code=pt", "timestamps_granularity=word"],
+        ...["tag_audio_events=false", "file=audio.wav"],
+      ],
+      answer: {
+        text: "Hi. Bye",
+        words: [
+          { text: "Hi.", start: 0, end: 1, type: "word" },
+          { text: " ", start: 1, end: 1.1, type: "spacing" },
+          { text: "Bye", start: 1.1, end: 2, type: "word" },
+        ],
+      },
+      heard: [
+        { startMs: 30_000, endMs: 31_000, text: "Hi. " },
+        { startMs: 31_100, endMs: 32_000, text: "Bye" },
+      ],
+    },
+    {
+      model: "assemblyai:universal-3-6-pro",
+      url: "https://sync.assemblyai.com/v1/transcribe",
+      headers: { Authorization: API_KEY, "X-AAI-Model": "universal-3-6-pro" },
+      fields: ['config={"timestamps":true,"language_codes":["pt"]}', "audio=audio.wav"],
+      // Its times are already in milliseconds.
+      answer: { text: "Hi", words: [{ text: "Hi", start: 250, end: 900 }] },
+      heard: [{ startMs: 30_250, endMs: 30_900, text: "Hi" }],
+    },
+  ];
+  test.each(SERVICES)("$model gets the file, the key and the language", async (service) => {
+    answer = () => Response.json(service.answer);
+    const [engine = "", name] = service.model.split(":");
+    expect(name).toBeDefined();
+    const model = { id: service.model, local: false };
+    expect(await engines()(engine).transcribe(call(model, { locale: "pt-BR" }))).toEqual(
+      service.heard.map((each) => ({ speaker: "you" as const, ...each })),
+    );
+    expect(requests).toHaveLength(1);
+    const { url, init } = requests[0] ?? { url: "", init: {} };
+    expect(url).toBe(service.url);
+    expect(init).toMatchObject({ method: "POST", redirect: "error", headers: service.headers });
+    const sent = [...(init.body as FormData)].map(async ([field, value]) =>
+      typeof value === "string"
+        ? `${field}=${value}`
+        : `${field}=${value.type.startsWith("application/json") ? await value.text() : value.name}`,
+    );
+    expect(await Promise.all(sent)).toEqual(service.fields);
+  });
+
+  test("a language a service would refuse the file over is left out", async () => {
+    answer = () => Response.json({ text: "Dzień dobry" });
+    const said = await engines()("assemblyai").transcribe(
+      call({ id: "assemblyai:universal-3-6-pro", local: false }, { locale: "pl-PL" }),
+    );
+    expect(said).toMatchObject([{ startMs: 30_000, endMs: 60_000, text: "Dzień dobry" }]);
+    const body = requests[0]?.init.body as FormData;
+    const config = body.get("config") as File;
+    expect(await config.json()).toEqual({ timestamps: true });
+  });
+
+  test("a service that asks to be left alone for a while is", async () => {
+    answer = () => new Response(null, { status: 429, headers: { "retry-after": "7" } });
+    const model = { id: "groq:whisper-large-v3", local: false };
+    expect(engines()("groq").transcribe(call(model))).rejects.toMatchObject({
+      code: "rate_limited",
+      transient: true,
+      retryAfterMs: 7_000,
+    });
   });
 
   test("a service's refusals are told apart, without quoting it", async () => {
@@ -973,16 +1113,254 @@ Tokens [0]:
       [500, "provider_error", true],
       [400, "provider_error", false],
     ] as const) {
-      answer = () => new Response(`bad key ${OPENAI_KEY}`, { status });
+      answer = () => new Response(`bad key ${API_KEY}`, { status });
       const error = await engine
         .transcribe(call({ id: "openai:whisper-1" }))
         .catch((each: unknown) => each);
       expect(error).toMatchObject({ code: expected, transient });
-      expect(String(error)).not.toContain(OPENAI_KEY);
+      expect(String(error)).not.toContain(API_KEY);
     }
     answer = () => Promise.reject(new Error("offline"));
     expect(engine.transcribe(call())).rejects.toMatchObject({ code: "network", transient: true });
   });
+});
+
+describe("the engine that comes with Cal", () => {
+  const COHERE: TranscriptionModelDescriptor = {
+    ...SMALL,
+    id: "gguf:cohere",
+    engineId: "transcribe_cpp",
+    family: "cohere",
+    displayName: "Cohere",
+    languages: ["en", "pt", "zh"],
+  };
+  let ran: { args: readonly string[]; batch: string; cwd: string }[];
+  let wavs: string[];
+  beforeEach(() => {
+    ran = [];
+    wavs = ["mic-0001.wav", "mic-0002.wav", "mic-0003.wav"].map((name) => join(base, name));
+    for (const path of wavs) writeFileSync(path, wav(1, spoken(3_000)));
+  });
+  /** One that prints `rows` after its line about the model, then ends. */
+  const engine = (rows: (object | string)[], locale: string | null = null) =>
+    createTranscribeCpp({
+      program: program("transcribe-cli"),
+      models: { files: () => ({ weightsPath: "/m/cohere.gguf", runnerPath: undefined }) },
+      locale: () => locale,
+      runLines: async function* (_, args, { cwd }) {
+        const batch = readFileSync(args[args.indexOf("--batch") + 1] ?? "", "utf8");
+        ran.push({ args, batch, cwd });
+        yield JSON.stringify({ model: "cohere" });
+        for (const row of rows) yield typeof row === "string" ? row : JSON.stringify(row);
+      },
+    });
+  const calls = (over: Partial<TranscriptionCall> = {}): TranscriptionCall[] =>
+    wavs.map((wavPath, index) => ({
+      model: COHERE,
+      wavPath,
+      speaker: "you",
+      startOffsetMs: index * 30_000,
+      durationMs: 30_000,
+      ...over,
+    }));
+  const all = async (each: ReturnType<typeof engine>, over?: Partial<TranscriptionCall>) => {
+    const said: string[][] = [];
+    for await (const chunks of each.transcribeAll?.(calls(over)) ?? [])
+      said.push(chunks.map(({ startMs, endMs, text }) => `${startMs}-${endMs} ${text}`));
+    return said;
+  };
+
+  test("runs once for a whole recording, and reads a line for each file", async () => {
+    const [one, two, three] = wavs;
+    const using = engine([
+      { file: one, text: "Hi.", segments: [{ t0_ms: 100, t1_ms: 900, text: "Hi." }] },
+      {
+        file: two,
+        text: "Yes. No",
+        // The whole file as one segment is no use when there are words.
+        segments: [{ t0_ms: 0, t1_ms: 30_000, text: "Yes. No" }],
+        words: [
+          { text: "Yes.", start: 0, end: 400 },
+          { text: "No", start: 500, end: 800 },
+        ],
+      },
+      { file: three, text: "All of it" },
+    ]);
+    expect(await all(using, { locale: "pt-BR" })).toEqual([
+      ["100-900 Hi."],
+      ["30000-30400 Yes. ", "30500-30800 No"],
+      ["60000-90000 All of it"],
+    ]);
+    expect(ran).toHaveLength(1);
+    expect(ran[0]?.batch).toBe(wavs.map((path) => `${path}\n`).join(""));
+    const args = ran[0]?.args.join(" ");
+    expect(args).toContain("--model /m/cohere.gguf");
+    expect(args).toEndWith("--batch-size 1 --language pt");
+    expect(existsSync(ran[0]?.cwd ?? base)).toBe(false);
+  });
+
+  test("never hands it a file with nothing to hear, which it would make words up for", async () => {
+    writeFileSync(
+      wavs[1] ?? "",
+      wav(1, () => 0),
+    );
+    const said = engine([
+      { file: wavs[0], text: "Hi" },
+      { file: wavs[2], text: "Bye" },
+    ]);
+    expect(await all(said)).toEqual([["0-30000 Hi"], [], ["60000-90000 Bye"]]);
+    expect(ran[0]?.batch).toBe(`${wavs[0]}\n${wavs[2]}\n`);
+    for (const path of wavs)
+      writeFileSync(
+        path,
+        wav(1, () => 0),
+      );
+    expect(await all(engine([]))).toEqual([[], [], []]);
+    expect(ran).toHaveLength(1);
+  });
+
+  test("keeps text that was cut short, marked, and drops what has no words", async () => {
+    const [one, two, three] = wavs;
+    const using = engine([
+      { file: one, text: "It went on ", error: "output truncated: too long" },
+      { file: two, text: "...", segments: [{ t0_ms: 0, t1_ms: 9, text: "..." }] },
+      { file: three, text: "Bye", segments: [] },
+    ]);
+    expect(await all(using)).toEqual([["0-30000 It went on […]"], [], ["60000-90000 Bye"]]);
+  });
+
+  test("fails rather than lose a file's text", async () => {
+    const [one, two] = wavs;
+    const good = { file: one, text: "Hi" };
+    for (const [rows, expected] of [
+      [[good], "invalid_output"],
+      [[good, { file: one, text: "Again" }], "invalid_output"],
+      [[good, "not JSON"], "invalid_output"],
+      [[good, { file: two }], "invalid_output"],
+      [[good, { file: two, text: "", error: "couldn't read it" }], "engine_failed"],
+      // Cut short before there was a word of it.
+      [[good, { file: two, text: "..", error: "output repetition: stopped" }], "engine_failed"],
+      [[good, { file: two, text: "x", words: [], segments: 1 }], undefined],
+    ] as const)
+      expect(await code(all(engine([...rows, { file: wavs[2], text: "Bye" }])))).toBe(
+        rows.length === 1 ? "invalid_output" : expected,
+      );
+  });
+
+  test("says when a model can't be used for the language set, or needs one", async () => {
+    const reason = async (locale: string | null, over = {}) =>
+      (await engine([], locale).availability({ ...COHERE, ...over })).reason;
+    expect(await reason(null)).toBeUndefined();
+    expect(await reason("zh-Hans-CN")).toBeUndefined();
+    expect(await reason("hi-IN")).toContain("Doesn't support the language in Settings");
+    expect(await reason(null, { needsLanguage: true })).toContain("Choose one in Settings");
+    expect(await reason("hi-IN", { languages: ["multilingual"] })).toBeUndefined();
+    rmSync(join(base, "bin/transcribe-cli"));
+    const gone = createTranscribeCpp({
+      program: join(base, "bin/transcribe-cli"),
+      models: { files: () => undefined },
+      locale: () => null,
+    });
+    expect((await gone.availability(COHERE)).reason).toContain("Install Cal again");
+    expect(await code(gone.transcribe(calls()[0] as TranscriptionCall))).toBe("model_missing");
+  });
+
+  test("a real program is read as it prints, and stopped when asked or when it fails", async () => {
+    const real = (script: string) => {
+      const path = program("transcribe-cli");
+      writeFileSync(path, `#!/bin/sh\n${script}\n`);
+      return createTranscribeCpp({
+        program: path,
+        models: { files: () => ({ weightsPath: "/m/$(whoami).gguf", runnerPath: undefined }) },
+        locale: () => null,
+      });
+    };
+    // $5 is the list of files.
+    const each = `echo '{}'; while read -r f; do printf '{"file":"%s","text":"%s"}\\n' "$f" "$3"; done < "$5"`;
+    expect((await all(real(each))).flat().map((line) => line.split(" ")[1])).toEqual(
+      wavs.map(() => "/m/$(whoami).gguf"),
+    );
+    expect(await code(all(real("echo '{}'; exit 3")))).toBe("engine_failed");
+    const abort = new AbortController();
+    const pid = join(base, "pid");
+    const stopped = code(
+      all(real(`echo $$ > ${pid}; echo '{}'; exec sleep 30`), { signal: abort.signal }),
+    );
+    await until(() => existsSync(pid) && readFileSync(pid, "utf8") !== "");
+    abort.abort();
+    expect(await stopped).toBe("cancelled");
+    // By then it is gone, not just asked to go.
+    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow();
+    // One that has given every answer may end as it likes, in its own time.
+    const ended = join(base, "ended");
+    expect(await all(real(`${each}; sleep 0.1; touch ${ended}; exit 134`))).toHaveLength(3);
+    expect(existsSync(ended)).toBe(true);
+  });
+});
+
+test("words become lines at the end of a sentence or a pause, with none of the text lost", () => {
+  const call: TranscriptionCall = {
+    ...{ model: SMALL, wavPath: "", speaker: "remote" as const },
+    ...{ startOffsetMs: 1_000, durationMs: 9_000 },
+  };
+  const words = (...each: [string, number, number][]) =>
+    each.map(([text, start, end]) => ({ text, start, end }));
+  const lines = (text: string, said: unknown) =>
+    linesOf(call, { text, words: said }, 1).map(
+      ({ startMs, endMs, text }) => `${startMs}-${endMs} ${text}`,
+    );
+  expect(
+    lines(
+      "Well, 15% off. OK? then we wait",
+      words(
+        ...([["Well,", 0, 300]] as [string, number, number][]),
+        // Spelled differently in the text, so it has no place of its own there.
+        ["fifteen percent", 300, 700],
+        ["off.", 700, 900],
+        ["OK?", 950, 1_100],
+        ["then", 1_200, 1_300],
+        ["we", -1, -1],
+        ["we", 1_400, 1_500],
+        ["wait", 3_000, 3_300],
+      ),
+    ),
+  ).toEqual([
+    "1000-1900 Well, 15% off. ",
+    "1950-2100 OK? ",
+    "2200-2500 then we ",
+    "4000-4300 wait",
+  ]);
+  for (const none of [undefined, null, [], words(["Hello", 0, 1])])
+    expect(lines("Hi there", none)).toEqual(["1000-10000 Hi there"]);
+  expect(() => lines("Hi", "soon")).toThrow("couldn't be read");
+});
+
+test("tells sound that could be speech from silence, a click and a room's noise", async () => {
+  const path = join(base, "a.wav");
+  const heard = async (seconds: number, sample: (index: number) => number) => {
+    writeFileSync(path, wav(seconds, sample));
+    return mayHaveSpeech(path);
+  };
+  // The same noise on every run.
+  let seed = 1;
+  const noise = (loudness: number) => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return (seed / 2_147_483_647 - 0.5) * 2 * loudness;
+  };
+  const speech = spoken(3_000);
+  expect(await heard(6, speech)).toBe(true);
+  expect(await heard(6, spoken(60))).toBe(true);
+  expect(await heard(6, (i) => speech(i) + noise(500))).toBe(true);
+  // A short answer in a silent track.
+  expect(await heard(30, (i) => (i < 8_000 ? speech(i) : 0))).toBe(true);
+  expect(await heard(6, () => 0)).toBe(false);
+  expect(await heard(6, () => noise(2))).toBe(false);
+  expect(await heard(6, () => noise(500))).toBe(false);
+  expect(await heard(6, (i) => (i > 40_000 && i < 40_300 ? 9_000 * (-1) ** i : 0))).toBe(false);
+  let rumble = 0;
+  expect(await heard(30, () => (rumble = rumble * 0.94 + noise(50)))).toBe(false);
+  writeFileSync(path, "not a WAV file");
+  expect(await mayHaveSpeech(path)).toBe(true);
 });
 
 /*
@@ -1050,7 +1428,8 @@ describe("the transcription service", () => {
         requests.push({ url, init });
         return serve(init);
       },
-      engines: { searchDirs: [join(base, "bin")] },
+      engines: { searchDirs: [join(base, "bin")], transcribeCpp: join(base, "bin/transcribe-cli") },
+      uploadRetriesMs: [0, 0],
       downloads: { lookup: async () => [{ address: "93.184.216.34" }] },
     });
 
@@ -1342,7 +1721,7 @@ describe("the transcription service", () => {
     hear = () => Promise.reject(new CalAudioError("", "asset_unavailable"));
     const id = record();
     await run(id);
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     const state = await service.selectTranscriptionModel("deepgram:nova-3");
     expect(state.failed).toMatchObject([{ meetingId: id }]);
     expect(state.failed[0]?.uploadsTo).toBeUndefined();
@@ -1366,7 +1745,7 @@ describe("the transcription service", () => {
   });
 
   test("agreeing to one upload isn't agreeing to the next, or to another service", async () => {
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     await service.selectTranscriptionModel("deepgram:nova-3");
     serve = () => new Response(null, { status: 400 });
     const { retryTranscription: retry } = service;
@@ -1403,7 +1782,7 @@ describe("the transcription service", () => {
 
   test("a retry falls back to a model on this Mac when the original is gone", async () => {
     hear = () => Promise.reject(new CalAudioError("", "asset_unavailable"));
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     for (const gone of ["custom:gone", "whisper:base.en", undefined]) {
       const id = record(WAVS, "apple:system");
       db.run("UPDATE local_meetings SET original_model_id = ? WHERE id = ?", [gone ?? null, id]);
@@ -1423,7 +1802,7 @@ describe("the transcription service", () => {
     // One that is waiting out a failure.
     const job = store.nextDueJob("transcribe");
     store.failJob(job?.id ?? "", "Offline", clock + HOUR);
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     await service.selectTranscriptionModel("deepgram:nova-3");
     const model = (id: string) => store.listJobs(id)[0]?.modelId;
     expect([deepgram, openAi, whisper].map(model)).toEqual([
@@ -1448,7 +1827,7 @@ describe("the transcription service", () => {
   });
 
   test("an upload under way stops when the user moves to this Mac, which does it instead", async () => {
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     await service.selectTranscriptionModel("deepgram:nova-3");
     const signals: (AbortSignal | null | undefined)[] = [];
     serve = ({ signal }) => {
@@ -1610,16 +1989,19 @@ describe("the transcription service", () => {
       "engine_unavailable",
     );
     expect(await code(service.selectTranscriptionModel("nobody"))).toBe("not_found");
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     const state = await service.selectTranscriptionModel("deepgram:nova-3");
-    expect(state).toMatchObject({ selectedModelId: "deepgram:nova-3", deepgramConnected: true });
+    expect(state).toMatchObject({
+      selectedModelId: "deepgram:nova-3",
+      connectedEngines: ["deepgram"],
+    });
     expect(JSON.stringify(state)).not.toContain(DEEPGRAM_KEY);
     expect(makeService().selectedModelId()).toBe("deepgram:nova-3");
   });
 
   test("audio recorded for this Mac is never uploaded by a later choice", async () => {
     const id = record();
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     await service.selectTranscriptionModel("deepgram:nova-3");
     const upload = record();
     // And one waiting to be uploaded stays here once the user goes back.
@@ -1631,7 +2013,7 @@ describe("the transcription service", () => {
   });
 
   test("a recording's model is settled as it starts, and only ever moves to this Mac", async () => {
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     await service.selectTranscriptionModel("deepgram:nova-3");
     expect(service.modelAtEnd("apple:system")).toBe("apple:system");
     expect(service.modelAtEnd("deepgram:nova-3")).toBe("deepgram:nova-3");
@@ -1641,7 +2023,7 @@ describe("the transcription service", () => {
   });
 
   test("a recording queued without a model is never uploaded", async () => {
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     await service.selectTranscriptionModel("deepgram:nova-3");
     const id = record();
     db.run("UPDATE local_meeting_jobs SET model_id = NULL");
@@ -1732,16 +2114,34 @@ describe("the transcription service", () => {
   });
 
   test("deleting the chosen model goes back to the default one", async () => {
-    const { models } = await service.transcriptionState();
-    const sizeBytes = models.find(({ id }) => id === "whisper:tiny.en")?.sizeBytes;
+    const old = BUILTIN_TRANSCRIPTION_MODELS.find(({ id }) => id === "whisper:tiny.en");
     const weights = join(dataDir, "models", "stt", "ggml-tiny.en.bin");
     writeFileSync(weights, "");
-    truncateSync(weights, sizeBytes);
+    truncateSync(weights, old?.sizeBytes);
     program("whisper-cli");
+    // Chosen in an older Cal, or kept from one: no longer offered otherwise.
+    const listed = async () =>
+      (await service.transcriptionState()).models.some(({ id }) => id === "whisper:tiny.en");
+    expect(await listed()).toBe(true);
     await service.selectTranscriptionModel("whisper:tiny.en");
     expect((await service.deleteModel("whisper:tiny.en")).selectedModelId).toBe("apple:system");
+    expect(await listed()).toBe(false);
     expect(existsSync(weights)).toBe(false);
     expect(makeService().selectedModelId()).toBe("apple:system");
+  });
+
+  test("a paused download that is called off is gone from Settings at once", async () => {
+    // Left by an older Cal, which offered this model.
+    const part = join(dataDir, "models", "stt", "cal-stt-whisper_tiny.en.part");
+    writeFileSync(part, "half");
+    const shown = (state?: TranscriptionState) =>
+      state?.models.find(({ id }) => id === "whisper:tiny.en")?.paused;
+    expect(shown(await service.transcriptionState())).toBe(true);
+    states = [];
+    await service.cancelDownload("whisper:tiny.en");
+    expect(existsSync(part)).toBe(false);
+    expect(states).toHaveLength(1);
+    expect(shown(states[0])).toBeUndefined();
   });
 
   test("shows progress again when started after a quit that didn't happen", async () => {
@@ -1780,7 +2180,7 @@ describe("the transcription service", () => {
   });
 
   test("the chosen cloud model gets every file", async () => {
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     await service.selectTranscriptionModel("deepgram:nova-3");
     const id = record();
     await run(id);
@@ -1789,14 +2189,59 @@ describe("the transcription service", () => {
   });
 
   test("the Deepgram key is encrypted, or not kept at all", async () => {
-    await service.setDeepgramKey(DEEPGRAM_KEY);
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
     const file = join(dataDir, "stt-vault.json");
     expect(readFileSync(file, "utf8")).not.toContain(DEEPGRAM_KEY);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect((await service.setDeepgramKey(null)).deepgramConnected).toBe(false);
+    expect((await service.setTranscriptionKey("deepgram", null)).connectedEngines).toEqual([]);
     const locked = makeService({ available: () => false });
-    expect(await code(locked.setDeepgramKey(DEEPGRAM_KEY))).toBe("vault_unavailable");
+    expect(await code(locked.setTranscriptionKey("deepgram", DEEPGRAM_KEY))).toBe(
+      "vault_unavailable",
+    );
     expect(readFileSync(file, "utf8")).toBe("{}");
+  });
+
+  test("keys are taken only by services that have one of their own here", async () => {
+    // OpenAI's and xAI's are the ones in Settings > AI.
+    for (const id of ["openai_audio", "xai", "apple_speech", "nobody"])
+      expect(await code(service.setTranscriptionKey(id, API_KEY))).not.toBeUndefined();
+    await service.setTranscriptionKey("groq", API_KEY);
+    const { connectedEngines, models } = await service.setTranscriptionKey("deepgram", API_KEY);
+    expect([...connectedEngines].sort()).toEqual(["deepgram", "groq"]);
+    const ready = models.filter(({ local, available }) => !local && available);
+    expect(new Set(ready.map(({ engineId }) => engineId))).toEqual(new Set(connectedEngines));
+  });
+
+  test("a file a busy service won't take is tried again, without sending the others twice", async () => {
+    await service.setTranscriptionKey("deepgram", DEEPGRAM_KEY);
+    await service.selectTranscriptionModel("deepgram:nova-3");
+    const good = serve;
+    serve = (init) =>
+      [2, 3].includes(requests.length) ? new Response(null, { status: 503 }) : good(init);
+    const id = record();
+    await run(id);
+    expect(requests).toHaveLength(5);
+    expect(jobs(id)[0]).toBe("transcribe done");
+    // One it will never take isn't.
+    requests = [];
+    serve = () => new Response(null, { status: 400 });
+    const refused = record();
+    await run(refused);
+    expect([requests.length, jobs(refused)[0]]).toEqual([1, "transcribe failed"]);
+  });
+
+  test("the sliver a stopped recording can end with is not transcribed", async () => {
+    const heard: string[] = [];
+    hear = async (path) => {
+      heard.push(path.slice(-12));
+      return "Hi";
+    };
+    const id = record(
+      WAVS.map((each, index) => (index === 2 ? { ...each, durationMs: 80 } : each)),
+    );
+    await run(id);
+    expect(heard).toEqual(["app-0001.wav", "mic-0001.wav"]);
+    expect(jobs(id)[0]).toBe("transcribe done");
   });
 
   test("OpenAI needs the user's own API key: a ChatGPT plan's sign-in is refused", async () => {
@@ -1831,10 +2276,10 @@ describe("the transcription service", () => {
       return code(service.selectTranscriptionModel("openai:whisper-1"));
     };
     expect(await using(connection("plan", "chatgpt", "chatgpt_plan"))).toBe("engine_unavailable");
-    expect(() => ai.openAiApiKey()).toThrow("OpenAI API key");
+    expect(() => ai.audioApiKey("openai")).toThrow("OpenAI API key");
 
     await using(connection("forged", "openai", "api_key"));
-    expect(() => ai.openAiApiKey()).toThrow("another provider");
+    expect(() => ai.audioApiKey("openai")).toThrow("another provider");
     const id = record(WAVS, "openai:whisper-1");
     await run(id);
     expect(jobs(id)[0]).toBe("transcribe failed");
@@ -1843,11 +2288,11 @@ describe("the transcription service", () => {
     await using();
     ai.setEnabled(true);
     await ai.connectApiKey({ provider: "openai", apiKey: OPENAI_KEY });
-    expect(ai.openAiApiKey()).toBe(OPENAI_KEY);
+    expect(ai.audioApiKey("openai")).toBe(OPENAI_KEY);
     await service.selectTranscriptionModel("openai:whisper-1");
     // Turning AI off stops this too.
     ai.setEnabled(false);
-    expect(() => ai.openAiApiKey()).toThrow("AI in Cal is off");
+    expect(() => ai.audioApiKey("openai")).toThrow("AI in Cal is off");
     expect(await code(service.selectTranscriptionModel("openai:whisper-1"))).toBe(
       "engine_unavailable",
     );

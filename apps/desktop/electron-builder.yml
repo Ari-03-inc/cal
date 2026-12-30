@@ -19,6 +19,11 @@ extraResources:
     to: calkit
   - from: native/calaudio/.build/release/calaudio
     to: calaudio
+  # Runs the local transcription models (scripts/build-transcribe-cpp.ts), with its licenses.
+  - from: native/transcribe-cpp/.build/transcribe-cli
+    to: transcribe-cli
+  - from: native/transcribe-cpp/.build/transcribe-cpp-licenses.md
+    to: transcribe-cpp-licenses.md
   # What AI assistants start to reach Cal (scripts/build-mcpb.ts).
   - from: out/mcp/cal-mcp.mjs
     to: mcp/cal-mcp.mjs
@@ -39,7 +44,7 @@ mac:
   entitlements: build/entitlements.mac.plist
   # Electron's helpers and calkit: the same, less the microphone.
   entitlementsInherit: build/entitlements.inherit.plist
-  # Gives calaudio its own, smaller entitlements (build/entitlements.audio.plist).
+  # Gives calaudio and transcribe-cli their own, smaller entitlements.
   sign: ./scripts/sign.mjs
   extendInfo:
     NSCalendarsFullAccessUsageDescription: Cal shows and edits the events in your calendars.

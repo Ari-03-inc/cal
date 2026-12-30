@@ -18,6 +18,8 @@ export class TranscriptionError extends MeetingsError {
     code: string,
     message: string,
     readonly transient = false,
+    // How long the service asked to be left alone, when it said.
+    readonly retryAfterMs?: number,
   ) {
     super(code, message);
   }

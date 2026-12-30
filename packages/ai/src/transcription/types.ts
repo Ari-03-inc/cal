@@ -9,11 +9,24 @@ export type TranscriptionEngineId = string;
 export interface TranscriptionModelDescriptor {
   id: string;
   engineId: TranscriptionEngineId;
-  family: "apple" | "whisper" | "parakeet" | "custom" | "cloud";
+  // What it is listed under. Cloud models are listed by engine instead.
+  family:
+    | "apple"
+    | "cohere"
+    | "whisper"
+    | "parakeet"
+    | "qwen"
+    | "moonshine"
+    | "nemotron"
+    | "custom"
+    | "cloud";
   displayName: string;
   description?: string;
-  // BCP 47 tags, or "multilingual" for a model that takes most languages.
+  // BCP 47 tags as the model itself takes them, or "multilingual" for one that takes most
+  // languages.
   languages: readonly string[];
+  // It can't tell which language it hears, so the user has to have chosen one.
+  needsLanguage?: true;
   // The weights' exact size, for a model with a `download`.
   sizeBytes?: number;
   // Roughly what it takes to run.
@@ -33,8 +46,8 @@ export interface TranscriptionModelDescriptor {
   // Where its weights come from. `sha256` is what the finished file must hash to, in lower
   // case hex, and `filename` is its plain name in the models directory.
   download?: { url: string; sha256: string; filename: string };
-  // The user's own key it needs. Set for every model that uploads audio.
-  requiresCloudAuth?: "openai_api_key" | "deepgram_api_key";
+  // There is a better way to get it now, so it is offered only to those who already have it.
+  legacy?: true;
 }
 
 export interface TranscriptChunk {
@@ -82,6 +95,9 @@ export interface TranscriptionEngineInfo {
   id: TranscriptionEngineId;
   displayName: string;
   local: boolean;
+  // Whose key pays for a service: one of its own that Settings > Meetings asks for, or the one
+  // for that provider in Settings > AI. Set for every engine that uploads audio.
+  keyFrom?: "own" | "openai" | "xai";
   // Set for an engine that takes models of the user's own.
   customSpec?: CustomModelSpec;
 }
@@ -90,4 +106,7 @@ export interface TranscriptionEngine extends TranscriptionEngineInfo {
   // Whether it could run now; for `model`, when given, since models can bring their own runner.
   availability(model?: TranscriptionModelDescriptor): Promise<EngineAvailability>;
   transcribe(call: TranscriptionCall): Promise<TranscriptChunk[]>;
+  // Transcribes a whole recording's files, all with the same model, language and signal, giving
+  // each one's text in turn. For an engine that is slow to start, instead of `transcribe`.
+  transcribeAll?(calls: readonly TranscriptionCall[]): AsyncIterable<TranscriptChunk[]>;
 }

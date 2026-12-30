@@ -190,12 +190,12 @@ export function customModel(value: unknown): CustomModelInput {
 }
 
 // null removes the key. The error never quotes it.
-export function deepgramKey(value: unknown): string | null {
+export function apiKey(value: unknown): string | null {
   if (value === null) return null;
   const key = text(value, "API key").trim();
   // Anything else can't go in a header.
   if (!/^[\x21-\x7e]{8,500}$/.test(key))
-    throw new MeetingsError("invalid_input", "That doesn't look like a Deepgram API key.");
+    throw new MeetingsError("invalid_input", "That doesn't look like an API key.");
   return key;
 }
 

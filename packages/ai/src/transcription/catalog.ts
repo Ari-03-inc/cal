@@ -14,7 +14,58 @@ const PARAKEET_FILES =
   "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079";
 
 const MULTILINGUAL = ["multilingual"];
+const ENGLISH = ["en"];
+// As each model's own list has them. The first of two for one language is used for its plain tag.
+const COHERE = "en fr de it es pt el nl pl zh ja ko vi ar".split(" ");
+const PARAKEET = "en bg hr cs da nl et fi fr de el hu it lv lt mt pl pt ro ru sk sl es sv uk".split(
+  " ",
+);
+const QWEN =
+  "en zh yue ar de fr es pt id it ko ru th vi ja tr hi ms nl sv da fi pl cs fil fa el ro hu mk".split(
+    " ",
+  );
+const NEMOTRON =
+  "en-US en-GB es-ES es-US fr-FR fr-CA it-IT pt-BR pt-PT nl-NL de-DE tr-TR ru-RU ar-AR hi-IN ja-JP ko-KR vi-VN uk-UA pl-PL sv-SE cs-CZ nb-NO da-DK bg-BG fi-FI hr-HR sk-SK zh-CN hu-HU ro-RO et-EE".split(
+    " ",
+  );
 
+// A model the engine that comes with Cal runs (transcribe.cpp), from that project's own files.
+const gguf = (
+  family: TranscriptionModelDescriptor["family"],
+  name: string,
+  precision: string,
+  {
+    commit,
+    sha256,
+    ...rest
+  }: { commit: string; sha256: string } & Pick<
+    TranscriptionModelDescriptor,
+    | "displayName"
+    | "languages"
+    | "sizeBytes"
+    | "ramMb"
+    | "speedTier"
+    | "description"
+    | "needsLanguage"
+  >,
+): TranscriptionModelDescriptor => {
+  const filename = `${name}-${precision}.gguf`;
+  return {
+    id: `gguf:${name.toLowerCase()}`,
+    engineId: "transcribe_cpp",
+    family,
+    supportsStreaming: false,
+    local: true,
+    download: {
+      url: `https://huggingface.co/handy-computer/${name}-gguf/resolve/${commit}/${filename}`,
+      sha256,
+      filename,
+    },
+    ...rest,
+  };
+};
+
+// For whisper-cli, which users install themselves.
 const whisper = (
   size: string,
   displayName: string,
@@ -24,7 +75,8 @@ const whisper = (
   id: `whisper:${size}`,
   engineId: "whisper_cpp",
   family: "whisper",
-  displayName,
+  legacy: true,
+  displayName: `${displayName}, for whisper-cli`,
   languages: size.endsWith(".en") ? ["en"] : MULTILINGUAL,
   supportsStreaming: false,
   local: true,
@@ -37,7 +89,7 @@ const whisper = (
 });
 
 const cloud = (
-  engineId: "openai_audio" | "deepgram",
+  engineId: string,
   id: string,
   displayName: string,
   rest: Pick<TranscriptionModelDescriptor, "speedTier" | "description" | "retires">,
@@ -49,7 +101,6 @@ const cloud = (
   languages: MULTILINGUAL,
   supportsStreaming: false,
   local: false,
-  requiresCloudAuth: engineId === "deepgram" ? "deepgram_api_key" : "openai_api_key",
   ...rest,
 });
 
@@ -69,6 +120,175 @@ export const BUILTIN_TRANSCRIPTION_MODELS: readonly TranscriptionModelDescriptor
     supportsStreaming: true,
     local: true,
   },
+  gguf("cohere", "cohere-transcribe-2.0", "Q8_0", {
+    commit: "c5ee570b152bafdede71a08da15a10526d889209",
+    sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca",
+    sizeBytes: 2_352_361_856,
+    ramMb: 2570,
+    displayName: "Cohere Transcribe 2",
+    languages: COHERE,
+    speedTier: "accurate",
+  }),
+  gguf("cohere", "cohere-transcribe-2.0-nano", "Q8_0", {
+    commit: "e964315c3683c5c767418452ccce0819f455ac11",
+    sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+    sizeBytes: 527_797_280,
+    ramMb: 710,
+    displayName: "Cohere Transcribe 2 Nano",
+    languages: COHERE,
+    speedTier: "fast",
+  }),
+  gguf("cohere", "cohere-transcribe-03-2026", "Q4_K_M", {
+    commit: "7353b6040bdc1be9e5a3823d99d5fe12afe88264",
+    sha256: "0ea56826d8bd5d74b7143a4a04e022dc1bb75452cfae49d98b6acb0c1d16a1fb",
+    sizeBytes: 1_558_162_944,
+    ramMb: 1720,
+    displayName: "Cohere Transcribe",
+    languages: COHERE,
+    speedTier: "balanced",
+    description: "Older model. Times are to the nearest 30 seconds.",
+    needsLanguage: true,
+  }),
+  gguf("whisper", "whisper-large-v3-turbo", "Q8_0", {
+    commit: "18ada752005f5fddef499256f9a458d0b37a203a",
+    sha256: "257aa7ec9121c22c167d5e2c49e3e76b4ba0e6e27ebc13074eba0a80f8190220",
+    sizeBytes: 886_381_728,
+    ramMb: 1040,
+    displayName: "Whisper Large v3 Turbo",
+    languages: MULTILINGUAL,
+    speedTier: "balanced",
+  }),
+  gguf("whisper", "whisper-large-v3", "Q8_0", {
+    commit: "274ad1d1cf680b7ee53cc70f78461394cd3a344b",
+    sha256: "2fa1a5f179f8a511a53e2108db270aa4af3ce08cd976af4180e2854666bb4ba3",
+    sizeBytes: 1_668_741_440,
+    ramMb: 2090,
+    displayName: "Whisper Large v3",
+    languages: MULTILINGUAL,
+    speedTier: "accurate",
+  }),
+  gguf("whisper", "whisper-medium", "Q8_0", {
+    commit: "60cfb00405a9a5bb85ee347ef93b68df7a311dc5",
+    sha256: "09e6a65e7de377aa5b10bae24608bc6f8ca2ed04b3993ef10d4a02bcd9a82adf",
+    sizeBytes: 831_538_144,
+    ramMb: 1120,
+    displayName: "Whisper Medium",
+    languages: MULTILINGUAL,
+    speedTier: "accurate",
+  }),
+  gguf("whisper", "whisper-small", "Q8_0", {
+    commit: "4afdc7942ecf1997f359deae48a63506b062eac4",
+    sha256: "9b9c8811bbcc82a7766f0fb0925614bdacb0923b2cc630daeac17108b655b860",
+    sizeBytes: 269_751_136,
+    ramMb: 450,
+    displayName: "Whisper Small",
+    languages: MULTILINGUAL,
+    speedTier: "balanced",
+  }),
+  gguf("whisper", "whisper-small.en", "Q8_0", {
+    commit: "ab86448a84fcc15a96a9a2216d93a8dac8427da3",
+    sha256: "9614e6b7fda2d26018e4f268aece8ca25a83296ea0b534169a585b740bfd71ef",
+    sizeBytes: 269_674_144,
+    ramMb: 430,
+    displayName: "Whisper Small (English)",
+    languages: ENGLISH,
+    speedTier: "balanced",
+  }),
+  gguf("whisper", "whisper-base.en", "Q8_0", {
+    commit: "0dd374130837de419035c77d76440aad61ca135c",
+    sha256: "3b46ca40bccbf7609c68d88a36d96077a04ca7c87f2060ede06f129fac3e7652",
+    sizeBytes: 84_886_208,
+    ramMb: 200,
+    displayName: "Whisper Base (English)",
+    languages: ENGLISH,
+    speedTier: "fast",
+  }),
+  gguf("whisper", "whisper-tiny.en", "Q8_0", {
+    commit: "9dd46e00ef0577e354e658c07b3ac5580e9cd211",
+    sha256: "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa",
+    sizeBytes: 45_904_544,
+    ramMb: 150,
+    displayName: "Whisper Tiny (English)",
+    languages: ENGLISH,
+    speedTier: "fast",
+    description: "Rough but quick",
+  }),
+  gguf("parakeet", "parakeet-ultra", "Q8_0", {
+    commit: "a1539be1b849ea7463b88343e5277b373d0c4ea9",
+    sha256: "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
+    sizeBytes: 740_363_168,
+    ramMb: 950,
+    displayName: "Parakeet Ultra",
+    languages: PARAKEET,
+    speedTier: "fast",
+  }),
+  gguf("parakeet", "parakeet-tdt-0.6b-v3", "Q8_0", {
+    commit: "d8d8c32cb2017c57e5307767343e97870f8a7f53",
+    sha256: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
+    sizeBytes: 739_508_576,
+    ramMb: 950,
+    displayName: "Parakeet TDT 0.6B v3",
+    languages: PARAKEET,
+    speedTier: "fast",
+  }),
+  gguf("parakeet", "parakeet-tdt-0.6b-v2", "Q8_0", {
+    commit: "58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb",
+    sha256: "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa",
+    sizeBytes: 729_574_912,
+    ramMb: 880,
+    displayName: "Parakeet TDT 0.6B v2",
+    languages: ENGLISH,
+    speedTier: "fast",
+  }),
+  gguf("qwen", "Qwen3-ASR-1.7B", "Q8_0", {
+    commit: "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f",
+    sha256: "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
+    sizeBytes: 2_185_030_624,
+    ramMb: 2550,
+    displayName: "Qwen3-ASR 1.7B",
+    languages: QWEN,
+    speedTier: "accurate",
+    description: "Times are to the nearest 30 seconds",
+  }),
+  gguf("qwen", "Qwen3-ASR-0.6B", "Q8_0", {
+    commit: "7e7c69a577fa2725dfedbe34b5e999336e30a19b",
+    sha256: "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8",
+    sizeBytes: 850_423_456,
+    ramMb: 1210,
+    displayName: "Qwen3-ASR 0.6B",
+    languages: QWEN,
+    speedTier: "fast",
+    description: "Times are to the nearest 30 seconds",
+  }),
+  gguf("moonshine", "moonshine-base", "Q8_0", {
+    commit: "124f8cf8d3c1c56ad0f6ebc44aaafc0622e62d97",
+    sha256: "7f0027dfd857d310b63a85ef57cadf183da712cc374f85a648f8bc18aaa2efc8",
+    sizeBytes: 77_476_480,
+    ramMb: 220,
+    displayName: "Moonshine Base",
+    languages: ENGLISH,
+    speedTier: "fast",
+    description: "Times are to the nearest 30 seconds",
+  }),
+  gguf("moonshine", "moonshine-tiny", "Q8_0", {
+    commit: "c71a93b8f1cb2b7f7336f31bb54bc96960c16f41",
+    sha256: "2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1",
+    sizeBytes: 35_466_912,
+    ramMb: 140,
+    displayName: "Moonshine Tiny",
+    languages: ENGLISH,
+    speedTier: "fast",
+    description: "Rough but quick. Times are to the nearest 30 seconds.",
+  }),
+  gguf("nemotron", "nemotron-3.5-asr-streaming-0.6b", "Q8_0", {
+    commit: "53ce288f69326b415aeef030cfcb02a08a8096dd",
+    sha256: "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c",
+    sizeBytes: 751_094_240,
+    ramMb: 1000,
+    displayName: "Nemotron 3.5 ASR 0.6B",
+    languages: NEMOTRON,
+    speedTier: "fast",
+  }),
   whisper(
     "tiny.en",
     "Whisper Tiny (English)",
@@ -120,7 +340,8 @@ export const BUILTIN_TRANSCRIPTION_MODELS: readonly TranscriptionModelDescriptor
     id: "parakeet:tdt-0.6b-v3",
     engineId: "parakeet",
     family: "parakeet",
-    displayName: "NVIDIA Parakeet TDT 0.6B v3",
+    legacy: true,
+    displayName: "Parakeet TDT 0.6B v3, for parakeet-cli",
     description: "25 European languages, quick on Apple silicon",
     languages: MULTILINGUAL,
     sizeBytes: 668_757_119,
@@ -157,6 +378,19 @@ export const BUILTIN_TRANSCRIPTION_MODELS: readonly TranscriptionModelDescriptor
   cloud("deepgram", "deepgram:nova-3", "Deepgram Nova-3", {
     speedTier: "fast",
     description: "English, unless you choose another spoken language below",
+  }),
+  cloud("xai", "xai:grok-voice-transcribe-2.0", "Grok Voice Transcribe 2.0", {
+    speedTier: "balanced",
+  }),
+  cloud("groq", "groq:whisper-large-v3-turbo", "Groq Whisper Large v3 Turbo", {
+    speedTier: "fast",
+  }),
+  cloud("groq", "groq:whisper-large-v3", "Groq Whisper Large v3", { speedTier: "accurate" }),
+  cloud("elevenlabs", "elevenlabs:scribe_v3", "ElevenLabs Scribe v3", { speedTier: "accurate" }),
+  cloud("elevenlabs", "elevenlabs:scribe_v2", "ElevenLabs Scribe v2", { speedTier: "accurate" }),
+  cloud("assemblyai", "assemblyai:universal-3-6-pro", "AssemblyAI Universal 3.6 Pro", {
+    speedTier: "accurate",
+    description: "AssemblyAI may train on your audio unless you opt out in your account",
   }),
 ];
 

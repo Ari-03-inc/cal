@@ -1,3 +1,4 @@
+import type { TranscriptionEngineInfo } from "@cal/ai";
 import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   CustomModelInput,
@@ -20,6 +21,7 @@ import { Segmented, Select, Switch } from "../ui";
 import {
   ConfirmButton,
   closeOnEscape,
+  Disclosure,
   Field,
   fieldClass,
   Group,
@@ -30,16 +32,31 @@ import {
 import { NotesSettings } from "./MeetingNotesSettings";
 
 /*
- * Settings > Meetings: which model turns recordings into transcripts, the models on this
- * Mac, how notes are made (./MeetingNotesSettings), and what happens to the audio. Models that upload audio are apart from the rest and
- * say so on every row.
+ * Settings > Meetings: which model turns recordings into transcripts, how notes are made
+ * (./MeetingNotesSettings), and what happens to the audio. Models are listed by family, and
+ * those that upload audio apart from the rest, by the service it goes to.
  */
 
 const LANGUAGES = [
   { value: "", label: "Automatic" },
-  ...["en-US", "en-GB", "es", "fr", "de", "it", "pt-BR", "nl", "hi", "ja", "ko", "zh"].map(
-    (value) => ({ value, label: languageName(value) }),
-  ),
+  ...[
+    "en-US",
+    "en-GB",
+    "es",
+    "fr",
+    "de",
+    "it",
+    "pt-BR",
+    "nl",
+    "pl",
+    "el",
+    "ar",
+    "hi",
+    "ja",
+    "ko",
+    "vi",
+    "zh",
+  ].map((value) => ({ value, label: languageName(value) })),
 ];
 
 // The tag itself for one Intl doesn't take, which it throws on.
@@ -60,15 +77,36 @@ function fileSize(bytes: number) {
 // "Fast · 148 MB · 388 MB memory · English"
 function tagsOf(model: TranscriptionModelStatus) {
   const { languages, sizeBytes, ramMb, speedTier } = model;
+  // Some list a language once for each country.
+  const { size } = new Set(languages.map((tag) => tag.split("-")[0]));
   const spoken = languages.includes("multilingual")
     ? "Many languages"
-    : languages.map(languageName).join(", ");
+    : size > 3
+      ? `${size} languages`
+      : languages.map(languageName).join(", ");
   return [
     SPEEDS[speedTier],
     ...(sizeBytes ? [fileSize(sizeBytes)] : []),
     ...(ramMb ? [`${fileSize(ramMb * 1e6)} memory`] : []),
     spoken,
   ].join(" · ");
+}
+
+const sameLanguage = (a: string, b: string) => a.split("-")[0] === b.split("-")[0];
+
+// What is wrong with the language set for the model in use, which is chosen far above it.
+function languageProblem({ models, selectedModelId, locale }: TranscriptionState) {
+  const model = models.find(({ id }) => id === selectedModelId);
+  if (!model || model.available) return undefined;
+  const { displayName, family, languages, needsLanguage, availabilityReason } = model;
+  // Which languages it is ready for is up to the Mac.
+  if (family === "apple") return `${displayName} isn't ready. ${availabilityReason ?? ""}`;
+  if (locale === null)
+    return needsLanguage && `${displayName} can't tell languages apart. Choose the one spoken.`;
+  const known = (tag: string) => tag === "multilingual" || sameLanguage(tag, locale);
+  return languages.some(known)
+    ? undefined
+    : `${displayName} doesn't support ${languageName(locale)}. Choose another model or language.`;
 }
 
 export function MeetingsSection({ account }: { account: Account }) {
@@ -118,6 +156,10 @@ export function MeetingsSection({ account }: { account: Account }) {
                 width={170}
               />
             </Row>
+            {/* Always there, so that what it comes to say is read out. */}
+            <p role="status" className="px-3 text-small text-ink-2 not-empty:pb-2.5">
+              {languageProblem(transcription)}
+            </p>
           </>
         )}
         {recordingPrefs && (
@@ -138,17 +180,13 @@ export function MeetingsSection({ account }: { account: Account }) {
 }
 
 function Transcription({ state }: { state: TranscriptionState }) {
-  const { models, activeJob, failed, cleanupFailed, deepgramConnected } = state;
-  const rows = (local: boolean) =>
-    models
-      .filter((model) => model.local === local)
-      .map((model) => (
-        <ModelRow key={model.id} model={model} selected={model.id === state.selectedModelId} />
-      ));
+  const { models, engines, activeJob, failed, cleanupFailed, selectedModelId } = state;
   return (
     <>
       <p className="mb-4 px-1 text-small text-ink-2">
         Choose what turns your recordings into transcripts.
+        {models.some(({ family, available }) => family === "apple" && available) &&
+          " If you're not sure, start with Apple Speech."}
       </p>
       {activeJob && (
         <p role="status" className="mb-4 px-1 text-small text-ink-2">
@@ -176,18 +214,166 @@ function Transcription({ state }: { state: TranscriptionState }) {
           ))}
         </Group>
       )}
-      <Group title="On this Mac">
-        {rows(true)}
-        <AddCustomModel engines={state.engines} />
+      <Group
+        title="Local transcription"
+        note="These run on this Mac. All but Apple Speech are downloaded first."
+      >
+        {models
+          .filter(({ family }) => family === "apple")
+          .map((model) => (
+            <ModelRow key={model.id} model={model} selected={model.id === selectedModelId} />
+          ))}
+        {Object.entries(FAMILIES).map(([family, title]) => (
+          <ModelFamily
+            key={family}
+            title={title}
+            models={models.filter((model) => model.family === family)}
+            selectedModelId={selectedModelId}
+          />
+        ))}
+        <AddCustomModel engines={engines} />
       </Group>
-      <Group title="Cloud (your own API key, uploads audio)">
-        {rows(false)}
-        <Row label="OpenAI API key" note="Uses the key from Settings > AI, never your ChatGPT plan">
-          <RowButton onClick={() => ui.set({ settingsSection: "ai" })}>Open AI settings</RowButton>
-        </Row>
-        <DeepgramKey connected={deepgramConnected} />
+      <Group
+        title="Cloud transcription"
+        note="These upload your recording's audio to the provider you choose. Each uses your own API key."
+      >
+        {engines
+          .filter(({ local }) => !local)
+          .map((engine) => (
+            <ModelFamily
+              key={engine.id}
+              title={engine.displayName}
+              models={models.filter(({ engineId }) => engineId === engine.id)}
+              selectedModelId={selectedModelId}
+              service={engine}
+              connected={state.connectedEngines.includes(engine.id)}
+            />
+          ))}
       </Group>
     </>
+  );
+}
+
+// The local families there are, in the order they are listed. Apple's one model needs none.
+const FAMILIES: Partial<Record<TranscriptionModelStatus["family"], string>> = {
+  cohere: "Cohere",
+  whisper: "Whisper",
+  parakeet: "Parakeet",
+  qwen: "Qwen",
+  moonshine: "Moonshine",
+  nemotron: "Nemotron",
+  custom: "Your own models",
+};
+
+const percentOf = ({ progress }: TranscriptionModelStatus) =>
+  progress && progress.totalBytes > 0
+    ? Math.min(100, Math.round((progress.bytesReceived / progress.totalBytes) * 100))
+    : 0;
+
+// What to know about a family while it is closed: the first of these that is true.
+function familyStatus(
+  models: readonly TranscriptionModelStatus[],
+  selectedModelId: string,
+  blocked: boolean,
+) {
+  const selected = models.find(({ id }) => id === selectedModelId);
+  if (selected) return `${selected.available ? "In use" : "Not ready"}: ${selected.displayName}`;
+  const moving =
+    models.find(({ downloading }) => downloading) ?? models.find((each) => each.paused);
+  if (moving) return `${moving.downloading ? "Downloading" : "Paused at"} ${percentOf(moving)}%`;
+  if (!models.every(({ local }) => local)) return blocked ? "Not set up" : "Key added";
+  if (blocked) return "Not available";
+  const here = models.filter(({ installed, downloadable }) => installed && downloadable).length;
+  return here > 0 ? `${here} downloaded` : undefined;
+}
+
+/**
+ * A family of models, or a service's, under a heading that opens and closes. Only the one with
+ * the model in use starts open. What keeps all of its models from being used is said once,
+ * above them.
+ */
+function ModelFamily({
+  title,
+  models,
+  selectedModelId,
+  service,
+  connected = false,
+}: {
+  title: string;
+  models: readonly TranscriptionModelStatus[];
+  selectedModelId: string;
+  // Set for models that upload audio.
+  service?: TranscriptionEngineInfo;
+  connected?: boolean;
+}) {
+  const base = useId();
+  const [first] = models;
+  if (!first) return null;
+  // A service's newest model is one it still runs, so what stops that one stops them all.
+  const { availabilityReason } = first;
+  const shared =
+    service ||
+    (models.length > 1 && models.every((each) => each.availabilityReason === availabilityReason))
+      ? availabilityReason
+      : undefined;
+  const blocked = service ? shared !== undefined : models.every((each) => each.availabilityReason);
+  const status = familyStatus(models, selectedModelId, blocked);
+  const current = models.filter(({ legacy }) => !legacy);
+  const best = first.local && !first.custom && current.length > 1 ? current[0] : undefined;
+  return (
+    <Disclosure
+      label={title}
+      defaultOpen={first.custom || models.some(({ id }) => id === selectedModelId)}
+      trailing={
+        <>
+          <span className="text-small text-ink-3">
+            {models.length} {models.length === 1 ? "model" : "models"}
+          </span>
+          {service && (
+            <span
+              id={`${base}-uploads`}
+              data-uploads
+              className="rounded-sm px-1.5 text-caption text-ink-2 shadow-[inset_0_0_0_1px_var(--cal-warning)]"
+            >
+              Uploads audio
+            </span>
+          )}
+          {status && (
+            <span
+              data-status
+              className="ml-auto min-w-0 truncate text-small text-ink-2 tabular-nums"
+            >
+              {status}
+            </span>
+          )}
+        </>
+      }
+    >
+      {service ? (
+        <ServiceKey
+          service={service}
+          connected={connected}
+          reason={shared}
+          noteId={`${base}-why`}
+        />
+      ) : (
+        shared && (
+          <p id={`${base}-why`} className="px-3 py-2 text-small text-ink-2" data-reason>
+            {shared}
+          </p>
+        )
+      )}
+      {models.map((model) => (
+        <ModelRow
+          key={model.id}
+          model={model}
+          selected={model.id === selectedModelId}
+          best={model === best && !model.availabilityReason}
+          uploadsId={service && `${base}-uploads`}
+          sharedReason={shared === undefined ? undefined : { text: shared, id: `${base}-why` }}
+        />
+      ))}
+    </Disclosure>
   );
 }
 
@@ -206,18 +392,34 @@ function FailedRow({
   );
 }
 
-function ModelRow({ model, selected }: { model: TranscriptionModelStatus; selected: boolean }) {
-  const { id, displayName, description, installed, downloading, paused, progress, available } =
-    model;
+function ModelRow({
+  model,
+  selected,
+  best = false,
+  uploadsId,
+  sharedReason,
+}: {
+  model: TranscriptionModelStatus;
+  selected: boolean;
+  // The one to pick from its family.
+  best?: boolean;
+  // Elements of its family's that say so for all of its models: that they upload audio, and
+  // what keeps them from being used.
+  uploadsId?: string;
+  sharedReason?: { text: string; id: string };
+}) {
+  const { id, displayName, description, installed, downloading, paused, available } = model;
   const base = useId();
   const reason = available ? undefined : model.availabilityReason;
+  const said = reason !== undefined && reason === sharedReason?.text;
   const described = [
-    ...(model.local ? [] : ["uploads"]),
-    ...(model.customRunner ? ["runner"] : []),
-    "tags",
-    ...(description ? ["description"] : []),
-    ...(reason ? ["reason"] : []),
-  ].map((part) => `${base}-${part}`);
+    ...(uploadsId ? [uploadsId] : []),
+    ...(best ? [`${base}-best`] : []),
+    ...(model.customRunner ? [`${base}-runner`] : []),
+    `${base}-tags`,
+    ...(description ? [`${base}-description`] : []),
+    ...(reason ? [said ? sharedReason.id : `${base}-reason`] : []),
+  ];
 
   // A download that ends, or is called off, takes away the button that was pressed. Focus
   // that was on it goes to the one there now, instead of back to the top of the page.
@@ -229,14 +431,11 @@ function ModelRow({ model, selected }: { model: TranscriptionModelStatus; select
     if (focused.current && document.activeElement === document.body)
       controls.current?.querySelector("button")?.focus();
   }, [stage]);
-  const percent =
-    progress && progress.totalBytes > 0
-      ? Math.min(100, Math.round((progress.bytesReceived / progress.totalBytes) * 100))
-      : 0;
+  const percent = percentOf(model);
   return (
     <div
       data-model={id}
-      className="flex min-h-11 items-center gap-4 px-3 py-2 [&+&]:border-t [&+&]:border-grid"
+      className="flex min-h-11 items-center gap-4 border-grid px-3 py-2 [&:not(:first-child)]:border-t"
     >
       <label className="flex min-w-0 flex-1 items-start gap-2.5">
         <input
@@ -252,13 +451,12 @@ function ModelRow({ model, selected }: { model: TranscriptionModelStatus; select
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 text-body text-ink">
             {displayName}
-            {!model.local && (
+            {best && (
               <span
-                id={`${base}-uploads`}
-                data-uploads
-                className="rounded-sm px-1.5 text-caption text-ink-2 shadow-[inset_0_0_0_1px_var(--cal-warning)]"
+                id={`${base}-best`}
+                className="rounded-sm bg-accent-soft px-1.5 text-caption font-medium text-accent"
               >
-                Uploads audio to provider
+                Recommended
               </span>
             )}
             {model.customRunner && (
@@ -283,7 +481,7 @@ function ModelRow({ model, selected }: { model: TranscriptionModelStatus; select
               {description}
             </span>
           )}
-          {reason && (
+          {reason && !said && (
             <span id={`${base}-reason`} className="block text-small text-ink-2" data-reason>
               {reason}
             </span>
@@ -369,7 +567,7 @@ function ModelRow({ model, selected }: { model: TranscriptionModelStatus; select
   );
 }
 
-// "Add Custom Local Model…", which opens the form in its place.
+// "Add a custom local model…", which opens the form in its place.
 function AddCustomModel({ engines }: { engines: TranscriptionState["engines"] }) {
   // Undefined until first opened. Closing gives the button the focus, so keys still reach Settings.
   const [open, setOpen] = useState<boolean>();
@@ -377,7 +575,7 @@ function AddCustomModel({ engines }: { engines: TranscriptionState["engines"] })
   return (
     <div className="border-t border-grid px-3 py-2">
       <RowButton onClick={() => setOpen(true)} autoFocus={open === false}>
-        Add Custom Local Model…
+        Add a custom local model…
       </RowButton>
     </div>
   );
@@ -505,27 +703,50 @@ function CustomModelForm({
   );
 }
 
-// The key lives only in this field, and leaves it as soon as it is sent.
-function DeepgramKey({ connected }: { connected: boolean }) {
+// Where the key for a service comes from: Settings > AI, or here. One given here lives only in
+// this field, and leaves it as soon as it is sent.
+function ServiceKey({
+  service: { id, displayName, keyFrom },
+  connected,
+  reason,
+  noteId,
+}: {
+  service: TranscriptionEngineInfo;
+  connected: boolean;
+  // Why its models can't be used.
+  reason: string | undefined;
+  noteId: string;
+}) {
   // As in AddCustomModel.
   const [open, setOpen] = useState<boolean>();
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const label = `${displayName} API key`;
+  // What this is in, once a key given here is saved: the focus then goes to the first of the
+  // service's models, which Tab would pass by, since all models are one group of buttons.
+  const saved = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!connected || open) return;
+    saved.current?.querySelector<HTMLElement>("[data-model] input:not([disabled])")?.focus();
+    saved.current = null;
+  }, [connected, open]);
   const close = () => {
     setOpen(false);
     setApiKey("");
     setError(undefined);
   };
-  const connect = async (event: FormEvent) => {
+  const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const key = apiKey.trim();
     if (!key || saving) return;
+    const { parentElement } = event.currentTarget;
     setApiKey("");
     setSaving(true);
     setError(undefined);
     try {
-      await window.cal.meetings.setDeepgramKey(key);
+      await window.cal.meetings.setTranscriptionKey(id, key);
+      saved.current = parentElement;
       close();
     } catch (failure) {
       setError(meetingsErrorMessage(failure));
@@ -533,32 +754,46 @@ function DeepgramKey({ connected }: { connected: boolean }) {
       setSaving(false);
     }
   };
+  if (keyFrom !== "own")
+    return (
+      <Row label={label} note={reason ?? "Uses the key from Settings > AI"} noteId={noteId}>
+        <RowButton onClick={() => ui.set({ settingsSection: "ai" })}>Open AI settings</RowButton>
+      </Row>
+    );
   if (!open)
     return (
       <Row
-        label="Deepgram API key"
-        note={
-          connected ? "Connected. Kept encrypted on this Mac." : "Use your own Deepgram account"
-        }
+        label={label}
+        note={connected ? "Key saved and encrypted on this Mac." : reason}
+        noteId={noteId}
       >
         {connected ? (
           <ConfirmButton
-            label="Disconnect"
-            onConfirm={() => void transcriptionActions.disconnectDeepgram()}
+            label="Remove"
+            of={`${displayName} key`}
+            onConfirm={() => {
+              // For the focus to go to the button that comes back.
+              setOpen(false);
+              void transcriptionActions.removeKey(id);
+            }}
           />
         ) : (
-          <RowButton onClick={() => setOpen(true)} autoFocus={open === false}>
-            Connect…
+          <RowButton
+            label={`Add key for ${displayName}`}
+            onClick={() => setOpen(true)}
+            autoFocus={open === false}
+          >
+            Add key…
           </RowButton>
         )}
       </Row>
     );
   return (
     <form
-      onSubmit={(event) => void connect(event)}
+      onSubmit={(event) => void save(event)}
       onKeyDown={closeOnEscape(close)}
-      aria-label="Connect Deepgram"
-      className="flex flex-col gap-2 border-t border-grid p-3"
+      aria-label={`Add key for ${displayName}`}
+      className="flex flex-col gap-2 p-3"
     >
       <input
         // biome-ignore lint/a11y/noAutofocus: the form opens on a click, to be filled in.
@@ -566,11 +801,11 @@ function DeepgramKey({ connected }: { connected: boolean }) {
         type="password"
         autoComplete="off"
         spellCheck={false}
-        disabled={saving}
+        readOnly={saving}
         value={apiKey}
         onChange={(event) => setApiKey(event.target.value)}
-        placeholder="Deepgram API key"
-        aria-label="Deepgram API key"
+        placeholder={label}
+        aria-label={label}
         className={fieldClass}
       />
       {error && (
@@ -579,11 +814,11 @@ function DeepgramKey({ connected }: { connected: boolean }) {
         </p>
       )}
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-small text-ink-3">
+        <span id={noteId} className="flex-1 text-small text-ink-3">
           Cal keeps the key encrypted on this Mac.
         </span>
         <RowButton onClick={close}>Cancel</RowButton>
-        <SubmitButton disabled={!apiKey.trim() || saving}>Connect</SubmitButton>
+        <SubmitButton disabled={!apiKey.trim() || saving}>Save key</SubmitButton>
       </div>
     </form>
   );

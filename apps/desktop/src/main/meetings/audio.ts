@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, rmSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { type FileHandle, open } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { isObject } from "../ai/input";
 import type { AudioTrack } from "../calaudio";
@@ -93,6 +93,30 @@ export function readAudioSegments(recordingsDir: string, id: string): AudioSegme
 
 const SCAN_BYTES = 1 << 20;
 
+// Where a WAV file's samples are, or undefined for one that can't be read as a WAV file.
+async function findSamples(file: FileHandle) {
+  const { size } = await file.stat();
+  const header = await readAt(file, 0, 12);
+  if (header.toString("latin1", 0, 4) !== "RIFF" || header.toString("latin1", 8) !== "WAVE")
+    return undefined;
+  for (let at = 12; at + 8 < size; ) {
+    const chunk = await readAt(file, at, 8);
+    const length = chunk.readUInt32LE(4);
+    at += 8;
+    // One whose writer never got to fill in the length runs to the end.
+    if (chunk.toString("latin1", 0, 4) === "data")
+      return { start: at, end: length === 0 ? size : Math.min(size, at + length) };
+    // Chunks are padded to an even length.
+    at += length + (length % 2);
+  }
+  return undefined;
+}
+
+async function readAt(file: FileHandle, at: number, length: number) {
+  const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, at);
+  return buffer.subarray(0, bytesRead);
+}
+
 /**
  * Whether a WAV file holds nothing but zeros, as a muted track does, so there was nothing in
  * it to hear. False for one that can't be read as a WAV file, or has no samples: that says
@@ -101,33 +125,65 @@ const SCAN_BYTES = 1 << 20;
 export async function isSilentWav(wavPath: string): Promise<boolean> {
   const file = await open(wavPath, "r");
   try {
-    const { size } = await file.stat();
-    const read = async (at: number, length: number) => {
-      const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, at);
-      return buffer.subarray(0, bytesRead);
-    };
-    const header = await read(0, 12);
-    if (header.toString("latin1", 0, 4) !== "RIFF" || header.toString("latin1", 8) !== "WAVE")
-      return false;
-    for (let at = 12; at + 8 < size; ) {
-      const chunk = await read(at, 8);
-      const length = chunk.readUInt32LE(4);
-      at += 8;
-      if (chunk.toString("latin1", 0, 4) !== "data") {
-        // Chunks are padded to an even length.
-        at += length + (length % 2);
-        continue;
-      }
-      // One whose writer never got to fill in the length runs to the end.
-      const end = length === 0 ? size : Math.min(size, at + length);
-      while (at < end) {
-        const samples = await read(at, Math.min(SCAN_BYTES, end - at));
-        if (samples.length === 0 || samples.some((byte) => byte !== 0)) return false;
-        at += samples.length;
-      }
-      return true;
+    const found = await findSamples(file);
+    if (!found) return false;
+    for (let at = found.start; at < found.end; ) {
+      const samples = await readAt(file, at, Math.min(SCAN_BYTES, found.end - at));
+      if (samples.length === 0 || samples.some((byte) => byte !== 0)) return false;
+      at += samples.length;
     }
-    return false;
+    return true;
+  } finally {
+    await file.close();
+  }
+}
+
+// 20 ms of calaudio's 16 kHz mono 16-bit audio.
+const FRAME = 320;
+// Speech lasts for more frames than this, and a click doesn't.
+const SPOKEN_FRAMES = 5;
+// Two ways to measure a frame, since each misses something: how loud it is, which rumble
+// drowns, and how much it changes from sample to sample, which hiss does. `audible` is the
+// least for speech: the faintest tried was at 33 and 16, and a silent microphone's own noise at
+// 1. `standsOut` is how far it is above the quietest tenth of the frames, its own pauses
+// included: the hardest speech tried was at 2.7 and 2.1, and the noise of a room at 2.3 and 1.2.
+const MEASURES = [
+  { of: (samples: Int16Array, at: number) => samples[at] ?? 0, audible: 10, standsOut: 2.5 },
+  {
+    of: (samples: Int16Array, at: number) => (samples[at] ?? 0) - (samples[at - 1] ?? 0),
+    audible: 4,
+    standsOut: 1.6,
+  },
+];
+// Shorter files may have no pauses to compare with.
+const PAUSES_FRAMES = 250;
+
+/**
+ * Whether one of calaudio's files has any sound in it that could be speech. Models that run
+ * here make up whole sentences for silence, a click or the noise of a room. True for a file
+ * that can't be read, which is for its engine to say.
+ */
+export async function mayHaveSpeech(wavPath: string): Promise<boolean> {
+  const file = await open(wavPath, "r");
+  try {
+    const found = await findSamples(file);
+    if (!found) return true;
+    const bytes = await readAt(file, found.start, found.end - found.start);
+    const samples = new Int16Array(bytes.length >> 1);
+    for (let i = 0; i < samples.length; i++) samples[i] = bytes.readInt16LE(i * 2);
+    return MEASURES.some(({ of, audible, standsOut }) => {
+      const levels: number[] = [];
+      for (let from = 0; from + FRAME <= samples.length; from += FRAME) {
+        let energy = 0;
+        for (let at = from + 1; at < from + FRAME; at++) energy += of(samples, at) ** 2;
+        levels.push(Math.sqrt(energy / FRAME));
+      }
+      levels.sort((a, b) => a - b);
+      const loud = levels.at(-SPOKEN_FRAMES) ?? 0;
+      const quiet =
+        levels.length < PAUSES_FRAMES ? 0 : (levels[Math.floor(levels.length / 10)] ?? 0);
+      return loud > Math.max(audible, quiet * standsOut);
+    });
   } finally {
     await file.close();
   }

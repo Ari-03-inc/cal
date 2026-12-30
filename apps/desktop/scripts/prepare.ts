@@ -1,7 +1,8 @@
 /*
- * Gets the dev Electron app ready to read calendars and record meetings: builds the
- * `calkit` and `calaudio` helpers and sets their usage descriptions in node_modules'
- * Electron.app, since macOS asks for access on behalf of the app that starts the helper.
+ * Gets the dev Electron app ready to read calendars, and to record and transcribe meetings:
+ * builds the `calkit` and `calaudio` helpers and the transcription engine, and sets usage
+ * descriptions in node_modules' Electron.app, since macOS asks for access on behalf of the app
+ * that starts the helper.
  * Safe to run repeatedly.
  */
 import { existsSync } from "node:fs";
@@ -16,6 +17,7 @@ const run = (command: string[]) => {
 
 for (const helper of ["calkit", "calaudio"])
   run(["swift", "build", "-c", "release", "--package-path", `native/${helper}`]);
+run(["bun", "scripts/build-transcribe-cpp.ts"]);
 
 const electron = dirname(createRequire(join(root, "package.json")).resolve("electron"));
 const plist = join(electron, "dist/Electron.app/Contents/Info.plist");

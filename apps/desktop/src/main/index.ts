@@ -168,7 +168,7 @@ const ai = createAiService({
   store: createAiStore(join(dataDir, "ai-state.json")),
   onChange: (state) => {
     broadcast(channels.aiChanged, state);
-    // An OpenAI key may have come or gone.
+    // A key that transcribes too may have come or gone.
     transcription.aiChanged();
   },
   // A fixture launch is offline.
@@ -195,6 +195,11 @@ const transcription = fixture
       prefsFile: join(dataDir, "transcription-prefs.json"),
       vault: createVault(join(dataDir, "stt-vault.json"), keychainCrypto),
       ai,
+      engines: {
+        transcribeCpp: app.isPackaged
+          ? join(process.resourcesPath, "transcribe-cli")
+          : join(app.getAppPath(), "native/transcribe-cpp/.build/transcribe-cli"),
+      },
       now,
       onChange: (state) => broadcast(channels.transcriptionChanged, state),
       onStored: () => meetings.changed(),
