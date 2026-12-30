@@ -1,7 +1,10 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   DEFAULT_TRANSCRIPTION_MODEL,
   mergeTranscriptTracks,
   type TranscriptChunk,
+  type TranscriptionCall,
+  type TranscriptionEngine,
   type TranscriptionEngineRegistry,
   type TranscriptionModelDescriptor,
 } from "@cal/ai";
@@ -19,6 +22,13 @@ import type { MeetingJob, MeetingStore } from "../store";
 const MAX_ATTEMPTS = 3;
 // Before the second attempt; each one after waits four times as long.
 const RETRY_MS = 30_000;
+// Before each further try at uploading one file, so that a service that is busy for a moment
+// doesn't cost a long recording what it has already sent.
+const UPLOAD_RETRIES_MS = [2_000, 10_000, 30_000];
+// The longest a service that asks to be left alone gets, before the whole job waits instead.
+const MAX_WAIT_MS = 60_000;
+// Shorter than any word, and than some services take. Stopping a recording can leave one.
+const MIN_FILE_MS = 100;
 // How long a recording that couldn't be transcribed keeps its audio, to try another model.
 export const HOLD_MS = 24 * 60 * 60 * 1000;
 // How often to look for jobs that have come due. Everything else wakes the worker itself.
@@ -31,6 +41,8 @@ export interface WorkerOptions {
   installed(model: TranscriptionModelDescriptor): boolean;
   prefs(): { selectedModelId: string; autoDeleteAudio: boolean; locale: string | null };
   now(): number;
+  // For tests, which don't wait.
+  uploadRetriesMs?: readonly number[];
   // `active()` has changed.
   onProgress(): void;
   // A meeting's transcript, audio or job has changed.
@@ -43,6 +55,7 @@ export type TranscriptionWorker = ReturnType<typeof createTranscriptionWorker>;
 
 export function createTranscriptionWorker(options: WorkerOptions) {
   const { store, registry, recordingsDir, prefs, now } = options;
+  const { uploadRetriesMs = UPLOAD_RETRIES_MS } = options;
   let running = false;
   let timer: NodeJS.Timeout | undefined;
   let loop: Promise<void> | undefined;
@@ -91,6 +104,30 @@ export function createTranscriptionWorker(options: WorkerOptions) {
     return { model, engine };
   }
 
+  // One file's text, trying again for a while when the service only can't take it right now.
+  async function upload(engine: TranscriptionEngine, call: TranscriptionCall) {
+    for (const wait of uploadRetriesMs)
+      try {
+        return await engine.transcribe(call);
+      } catch (error) {
+        if (!(error instanceof TranscriptionError && error.transient)) throw error;
+        await sleep(Math.min(Math.max(wait, error.retryAfterMs ?? 0), MAX_WAIT_MS), undefined, {
+          signal: call.signal,
+        });
+      }
+    return engine.transcribe(call);
+  }
+
+  // What `engine` hears in each of `calls`, in turn.
+  async function* hear(engine: TranscriptionEngine, calls: readonly TranscriptionCall[]) {
+    if (engine.transcribeAll) yield* engine.transcribeAll(calls);
+    else
+      for (const call of calls) {
+        call.signal?.throwIfAborted();
+        yield await (engine.local ? engine.transcribe(call) : upload(engine, call));
+      }
+  }
+
   async function transcribe(job: MeetingJob) {
     const { meetingId } = job;
     const abort = new AbortController();
@@ -108,20 +145,23 @@ export function createTranscriptionWorker(options: WorkerOptions) {
       const { model, engine } = await resolveModel(job);
       const tracks: Record<TranscriptChunk["speaker"], TranscriptChunk[]> = { you: [], remote: [] };
       const { locale } = prefs();
-      for (const { track, wavPath, startOffsetMs, durationMs } of segments) {
-        signal.throwIfAborted();
-        const speaker = track === "mic" ? "you" : "remote";
-        const said = await engine.transcribe({
-          model,
-          wavPath,
-          speaker,
-          startOffsetMs,
-          durationMs,
-          ...(locale !== null && { locale }),
-          signal,
-        });
-        tracks[speaker].push(...said);
-        current.status = { ...current.status, completed: current.status.completed + 1 };
+      const calls = segments
+        .filter(({ durationMs }) => durationMs >= MIN_FILE_MS)
+        .map(
+          ({ track, wavPath, startOffsetMs, durationMs }): TranscriptionCall => ({
+            model,
+            wavPath,
+            speaker: track === "mic" ? "you" : "remote",
+            startOffsetMs,
+            durationMs,
+            ...(locale !== null && { locale }),
+            signal,
+          }),
+        );
+      let completed = segments.length - calls.length;
+      for await (const said of hear(engine, calls)) {
+        for (const each of said) tracks[each.speaker].push(each);
+        current.status = { ...current.status, completed: ++completed };
         options.onProgress();
       }
       signal.throwIfAborted();

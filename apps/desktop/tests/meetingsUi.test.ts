@@ -85,21 +85,22 @@ const TRANSCRIPTION: TranscriptionState = {
     {
       audio: { appleSpeechStatus: () => unused(), transcribeApple: () => unused() },
       models: { files: () => undefined },
-      openAiKey: () => "",
-      openAiAvailability: () => ({ available: false }),
-      deepgramKey: () => undefined,
+      transcribeCpp: "",
+      apiKey: () => "",
+      keyAvailability: () => ({ available: false }),
     },
     () => null,
-  ).map(({ id, displayName, local, customSpec }) => ({
+  ).map(({ id, displayName, local, keyFrom, customSpec }) => ({
     id,
     displayName,
     local,
+    ...(keyFrom && { keyFrom }),
     ...(customSpec && { customSpec }),
   })),
-  models: BUILTIN_TRANSCRIPTION_MODELS.map(modelStatus),
+  models: BUILTIN_TRANSCRIPTION_MODELS.filter(({ legacy }) => !legacy).map(modelStatus),
   failed: [],
   cleanupFailed: [],
-  deepgramConnected: false,
+  connectedEngines: [],
 };
 
 const OWN = modelStatus({
@@ -188,7 +189,7 @@ const bridge: MeetingsBridge = {
   deleteModel: noteTranscription("deleteModel"),
   registerCustomModel: noteTranscription("registerCustomModel"),
   removeCustomModel: noteTranscription("removeCustomModel"),
-  setDeepgramKey: noteTranscription("setDeepgramKey"),
+  setTranscriptionKey: noteTranscription("setTranscriptionKey"),
   retryTranscription: noteTranscription("retryTranscription"),
   retryCleanup: noteTranscription("retryCleanup"),
   setTranscriptionPrefs: noteTranscription("setTranscriptionPrefs"),
@@ -972,6 +973,14 @@ describe("Settings > Meetings", () => {
     );
   const open = () => inCal(ui.createElement(ui.MeetingsSection, { account: SIGNED_OUT }));
   const row = (id: string) => one(`[data-model="${id}"]`);
+  const family = (name: string) => {
+    const found = all("h4 button").find((each) => each.childNodes[1]?.textContent === name);
+    if (!found) throw new Error(`No family "${name}"`);
+    return found;
+  };
+  const expandAll = async () => {
+    for (const each of all("h4 button[aria-expanded=false]")) await click(each);
+  };
   const radio = (id: string) => row(id).querySelector("input") as HTMLInputElement;
   const inRow = (id: string, name: string) => {
     const found = [...row(id).querySelectorAll("button")].find((each) => each.textContent === name);
@@ -986,29 +995,118 @@ describe("Settings > Meetings", () => {
 
   test("keeps models that upload audio apart, and says so on each", async () => {
     await open();
+    await expandAll();
     const groupOf = (id: string) => row(id).closest("section")?.querySelector("h3")?.textContent;
+    const described = (id: string) =>
+      (radio(id).getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((part) => document.getElementById(part)?.textContent);
     for (const { id, local } of transcription.models) {
-      expect(groupOf(id)).toBe(local ? "On this Mac" : "Cloud (your own API key, uploads audio)");
-      expect(row(id).querySelector("[data-uploads]")?.textContent).toBe(
-        local ? undefined : "Uploads audio to provider",
-      );
+      expect(groupOf(id)).toBe(local ? "Local transcription" : "Cloud transcription");
+      expect(described(id).includes("Uploads audio")).toBe(!local);
+      // Nothing it is described by is missing from the page.
+      expect(described(id)).not.toContain(undefined);
     }
-    expect(row("whisper:base.en").textContent).toContain("Fast · 148 MB · 388 MB memory · English");
-    expect(row("deepgram:nova-3").textContent).toContain("Needs a key.");
+    expect(row("gguf:whisper-base.en").textContent).toContain("Fast · 85 MB · 200 MB memory");
+    expect(row("gguf:parakeet-ultra").textContent).toContain("25 languages");
+    expect(described("deepgram:nova-3")).toContain("Needs a key.");
+    expect(described("gguf:parakeet-ultra")).toContain("Recommended");
+    expect(described("openai:whisper-1")).toContain("Needs a key.");
+  });
+
+  test("lists models by family, with only the one in use open", async () => {
+    transcription = { ...transcription, selectedModelId: "gguf:qwen3-asr-0.6b" };
+    await open();
+    expect(
+      all("h4").map((each) => each.querySelector("button")?.childNodes[1]?.textContent),
+    ).toEqual([
+      ...["Cohere", "Whisper", "Parakeet", "Qwen", "Moonshine", "Nemotron"],
+      ...["OpenAI", "Deepgram", "xAI Grok", "Groq", "ElevenLabs", "AssemblyAI"],
+    ]);
+    const shown = () => all("[data-model]").map(({ dataset }) => dataset.model);
+    expect(shown()).toEqual(["apple:system", "gguf:qwen3-asr-1.7b", "gguf:qwen3-asr-0.6b"]);
+    // Choosing another doesn't close it, and more than one can be open.
+    await updateTranscription({ selectedModelId: "apple:system" });
+    await click(family("Moonshine"));
+    expect(shown()).toHaveLength(5);
+    await click(family("Qwen"));
+    expect(shown()).toEqual(["apple:system", "gguf:moonshine-base", "gguf:moonshine-tiny"]);
+    expect(
+      all("[data-model]").filter((each) => each.textContent?.includes("Recommended")),
+    ).toHaveLength(1);
+  });
+
+  test("a closed family says what is in use, on its way or missing", async () => {
+    await open();
+    const status = (name: string) => family(name).querySelector("[data-status]")?.textContent;
+    expect(status("Cohere")).toBeUndefined();
+    expect([status("Deepgram"), status("Groq")]).toEqual(["Not set up", "Not set up"]);
+    const id = "gguf:cohere-transcribe-2.0";
+    const progress = { bytesReceived: 40, totalBytes: 100 };
+    await updateTranscription({}, { [id]: { downloading: true, progress } });
+    expect(status("Cohere")).toBe("Downloading 40%");
+    await updateTranscription({}, { [id]: { downloading: false, paused: true, progress } });
+    expect(status("Cohere")).toBe("Paused at 40%");
+    await updateTranscription({}, { [id]: { paused: false, installed: true, available: true } });
+    expect(status("Cohere")).toBe("1 downloaded");
+    await updateTranscription({ selectedModelId: id });
+    expect(status("Cohere")).toBe("In use: Cohere Transcribe 2");
+    await updateTranscription({}, { [id]: { available: false } });
+    expect(status("Cohere")).toBe("Not ready: Cohere Transcribe 2");
+    await updateTranscription(
+      { connectedEngines: ["deepgram"] },
+      { "deepgram:nova-3": { available: true, availabilityReason: undefined } },
+    );
+    expect(status("Deepgram")).toBe("Key added");
+  });
+
+  test("what stops a whole family is said once, and still describes each model", async () => {
+    await open();
+    const availabilityReason = "Doesn't know German.";
+    await updateTranscription(
+      {},
+      {
+        "gguf:moonshine-base": { availabilityReason },
+        "gguf:moonshine-tiny": { availabilityReason },
+        "gguf:parakeet-tdt-0.6b-v2": { availabilityReason },
+      },
+    );
+    await click(family("Moonshine"));
+    expect(family("Moonshine").textContent).toContain("Not available");
+    const [reason, ...more] = all("[data-reason]");
+    expect([reason?.textContent, more.length]).toEqual([availabilityReason, 0]);
+    for (const id of ["gguf:moonshine-base", "gguf:moonshine-tiny"])
+      expect(radio(id).getAttribute("aria-describedby")).toContain(reason?.id ?? "none");
+    // One that is alone in its family can stop it too.
+    expect(family("Nemotron").textContent).not.toContain("Not available");
+    await updateTranscription(
+      {},
+      { "gguf:nemotron-3.5-asr-streaming-0.6b": { availabilityReason } },
+    );
+    expect(family("Nemotron").textContent).toContain("Not available");
+    // Nothing is recommended that can't be used.
+    expect(row("gguf:moonshine-base").textContent).not.toContain("Recommended");
+    // One of several says so itself.
+    await click(family("Parakeet"));
+    expect(row("gguf:parakeet-tdt-0.6b-v2").textContent).toContain(availabilityReason);
+    expect(row("gguf:parakeet-ultra").textContent).not.toContain(availabilityReason);
   });
 
   test("only a model that is ready can be chosen", async () => {
     await open();
+    await click(family("Whisper"));
+    const id = "gguf:whisper-base.en";
     expect(radio("apple:system").checked).toBe(true);
-    expect(radio("whisper:base.en").disabled).toBe(true);
-    await updateTranscription({}, { "whisper:base.en": { installed: true, available: true } });
-    await click(radio("whisper:base.en"));
-    expect(calls).toEqual([["selectTranscriptionModel", "whisper:base.en"]]);
+    expect(radio(id).disabled).toBe(true);
+    await updateTranscription({}, { [id]: { installed: true, available: true } });
+    await click(radio(id));
+    expect(calls).toEqual([["selectTranscriptionModel", id]]);
   });
 
   test("a model downloads with its progress, can be cancelled, and is deleted on a second click", async () => {
     await open();
-    const id = "whisper:tiny.en";
+    await click(family("Whisper"));
+    const id = "gguf:whisper-tiny.en";
     await click(inRow(id, "Download"));
     await updateTranscription(
       {},
@@ -1039,7 +1137,7 @@ describe("Settings > Meetings", () => {
         },
       ],
     });
-    await click(button("Add Custom Local Model…"));
+    await click(button("Add a custom local model…"));
     expect(all("form [role=radio]").map((each) => each.textContent)).toEqual([
       "Your own program",
       "Whisper (whisper.cpp)",
@@ -1061,7 +1159,8 @@ describe("Settings > Meetings", () => {
 
   test("a download is paused and carried on with, and keeps the focus on its buttons", async () => {
     await open();
-    const id = "whisper:small";
+    await expandAll();
+    const id = "gguf:whisper-small";
     const press = async (name: string) => {
       const found = button(name);
       await ui.act(async () => found.focus());
@@ -1084,9 +1183,9 @@ describe("Settings > Meetings", () => {
     expect(focused()).toBe("Download Whisper Small");
     expect(names()).toEqual(["downloadModel", "pauseDownload", "downloadModel", "cancelDownload"]);
     // Focus that was somewhere else stays there.
-    await ui.act(async () => button("Connect…").focus());
+    await ui.act(async () => button("Add key for Deepgram").focus());
     await updateTranscription({}, { [id]: { installed: true } });
-    expect(document.activeElement === button("Connect…")).toBe(true);
+    expect(document.activeElement === button("Add key for Deepgram")).toBe(true);
     expect(button("Delete Whisper Small")).toBeDefined();
   });
 
@@ -1144,7 +1243,7 @@ describe("Settings > Meetings", () => {
 
   test("adds a model of the user's own, and removes it", async () => {
     await open();
-    await click(button("Add Custom Local Model…"));
+    await click(button("Add a custom local model…"));
     expect((button("Add model") as HTMLButtonElement).disabled).toBe(true);
     await type(field("Name"), "Moonshine");
     await type(field("Model weights path"), "/m/moonshine.bin");
@@ -1182,30 +1281,70 @@ describe("Settings > Meetings", () => {
       "Custom runner",
     );
     expect(row("custom:1").textContent).toContain("Cal does not restrict its network access.");
-    expect(row("whisper:base.en").querySelector("[data-custom-runner]")).toBeNull();
+    expect(row("apple:system").querySelector("[data-custom-runner]")).toBeNull();
     await click(inRow("custom:1", "Remove"));
     await click(inRow("custom:1", "Remove"));
     expect(calls.at(-1)).toEqual(["removeCustomModel", "custom:1"]);
   });
 
+  test("says beside the spoken language when the model in use can't do it", async () => {
+    await open();
+    const said = () =>
+      all("[role=status]")
+        .map(({ textContent }) => textContent)
+        .filter((text) => text)
+        .join();
+    const use = (selectedModelId: string, locale: string | null, available: boolean) =>
+      updateTranscription({ selectedModelId, locale }, { [selectedModelId]: { available } });
+    await use("gguf:moonshine-base", "en-GB", true);
+    expect(said()).toBe("");
+    await use("gguf:moonshine-base", "fr", false);
+    expect(said()).toBe("Moonshine Base doesn't support French. Choose another model or language.");
+    await use("gguf:cohere-transcribe-03-2026", null, false);
+    expect(said()).toContain("can't tell languages apart. Choose the one spoken.");
+    expect(document.body.textContent).toContain("start with Apple Speech");
+    const availabilityReason = "The speech files for this language aren't on this Mac.";
+    await updateTranscription(
+      { selectedModelId: "apple:system", locale: "fr" },
+      { "apple:system": { available: false, availabilityReason } },
+    );
+    expect(said()).toBe(`Apple Speech isn't ready. ${availabilityReason}`);
+    expect(document.body.textContent).not.toContain("start with Apple Speech");
+    // Not ready for some other reason, which its family says.
+    await use("deepgram:nova-3", "fr", false);
+    expect(said()).toBe("");
+    await use("gguf:moonshine-base", "en-US", false);
+    expect(said()).toBe("");
+  });
+
   test("takes a Deepgram key without keeping it in the page", async () => {
     await open();
-    await click(button("Connect…"));
+    await click(family("Deepgram"));
+    await click(button("Add key for Deepgram"));
     const key = one("input[type=password]") as HTMLInputElement;
     await type(key, "deepgram-secret");
     refuse = { code: "vault_unavailable", message: "This device can't store keys securely." };
-    await click(button("Connect"));
+    await click(button("Save key"));
     expect(key.value).toBe("");
     expect(one("[role=alert]").textContent).toBe("This device can't store keys securely.");
     refuse = undefined;
     await type(key, "deepgram-secret");
-    await click(button("Connect"));
-    expect(calls.at(-1)).toEqual(["setDeepgramKey", "deepgram-secret"]);
+    await click(button("Save key"));
+    expect(calls.at(-1)).toEqual(["setTranscriptionKey", "deepgram", "deepgram-secret"]);
     expect(document.body.innerHTML).not.toContain("deepgram-secret");
-    await updateTranscription({ deepgramConnected: true });
-    await click(button("Disconnect"));
-    await click(button("Disconnect"));
-    expect(calls.at(-1)).toEqual(["setDeepgramKey", null]);
+    // Tab would pass by the models it has just made ready, so the focus goes there, choosing none.
+    const ready = { available: true, availabilityReason: undefined };
+    await updateTranscription({ connectedEngines: ["deepgram"] }, { "deepgram:nova-3": ready });
+    expect(document.activeElement === radio("deepgram:nova-3")).toBe(true);
+    expect(radio("deepgram:nova-3").checked).toBe(false);
+    await click(button("Remove Deepgram key"));
+    await click(button("Remove Deepgram key"));
+    expect(calls.at(-1)).toEqual(["setTranscriptionKey", "deepgram", null]);
+    await updateTranscription(
+      { connectedEngines: [] },
+      { "deepgram:nova-3": { available: false } },
+    );
+    expect(document.activeElement === button("Add key for Deepgram")).toBe(true);
   });
 
   test("Escape in a form closes the form alone, then Settings", async () => {
@@ -1216,7 +1355,8 @@ describe("Settings > Meetings", () => {
         sync: { state: "off" } as never,
       }),
     );
-    for (const name of ["Add Custom Local Model…", "Connect…"]) {
+    await click(family("Deepgram"));
+    for (const name of ["Add a custom local model…", "Add key for Deepgram"]) {
       await click(button(name));
       await press("Escape", { isComposing: true }, one("form input"));
       expect(all("form")).toHaveLength(1);
@@ -1225,7 +1365,7 @@ describe("Settings > Meetings", () => {
       expect(ui.ui.get().overlay).toBe("settings");
       expect(document.activeElement).toBe(button(name));
     }
-    await press("Escape", {}, button("Connect…"));
+    await press("Escape", {}, button("Add key for Deepgram"));
     expect(ui.ui.get().overlay).toBeNull();
   });
 

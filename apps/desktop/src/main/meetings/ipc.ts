@@ -4,9 +4,9 @@ import type { MeetingsMethod, MeetingsReply } from "../../shared/meetings";
 import { isObject } from "../ai/input";
 import { MeetingsError, toMeetingsError } from "./errors";
 import {
+  apiKey,
   approvedSummary,
   customModel,
-  deepgramKey,
   eventHint,
   flag,
   id,
@@ -78,7 +78,8 @@ export function registerMeetingsIpc(
     deleteModel: ([model]) => transcription.deleteModel(id(model, "model")),
     registerCustomModel: ([input]) => transcription.registerCustomModel(customModel(input)),
     removeCustomModel: ([model]) => transcription.removeCustomModel(id(model, "model")),
-    setDeepgramKey: ([apiKey]) => transcription.setDeepgramKey(deepgramKey(apiKey)),
+    setTranscriptionKey: ([engine, key]) =>
+      transcription.setTranscriptionKey(id(engine, "service"), apiKey(key)),
     retryTranscription: ([meeting, model, options]) =>
       transcription.retryTranscription(
         id(meeting, "meeting"),

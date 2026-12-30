@@ -263,7 +263,8 @@ export interface TranscriptionState extends TranscriptionPrefs {
   failed: readonly FailedTranscription[];
   // Recordings whose audio was to be deleted but couldn't be.
   cleanupFailed: readonly RecordingProblem[];
-  deepgramConnected: boolean;
+  // The engines with `keyFrom: "own"` that have their key.
+  connectedEngines: readonly string[];
 }
 
 export interface NotesPrefs {
@@ -363,8 +364,8 @@ export interface MeetingsBridge {
   registerCustomModel(input: CustomModelInput): Promise<TranscriptionState>;
   // Forgets a custom model; its files stay where they are.
   removeCustomModel(modelId: string): Promise<TranscriptionState>;
-  // null removes the key.
-  setDeepgramKey(apiKey: string | null): Promise<TranscriptionState>;
+  // For an engine with `keyFrom: "own"`. null removes the key.
+  setTranscriptionKey(engineId: string, apiKey: string | null): Promise<TranscriptionState>;
   /**
    * Transcribes a recording again while it has audio, with `modelId` or else the model it was
    * recorded for. Refused with "cloud_confirmation_required" when that would upload it

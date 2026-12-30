@@ -247,7 +247,7 @@ export const transcriptionActions = {
   cancelDownload: (modelId: string) => attempt(window.cal.meetings.cancelDownload(modelId)),
   deleteModel: (modelId: string) => attempt(window.cal.meetings.deleteModel(modelId)),
   removeCustom: (modelId: string) => attempt(window.cal.meetings.removeCustomModel(modelId)),
-  disconnectDeepgram: () => attempt(window.cal.meetings.setDeepgramKey(null)),
+  removeKey: (engineId: string) => attempt(window.cal.meetings.setTranscriptionKey(engineId, null)),
   // With `modelId`, or the model the recording was made for.
   retry: (meetingId: string, modelId?: string, options?: RetryOptions) =>
     attempt(window.cal.meetings.retryTranscription(meetingId, modelId, options)),

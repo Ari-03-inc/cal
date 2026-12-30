@@ -68,6 +68,9 @@ const NOT_REVOKED =
 
 export type AiService = ReturnType<typeof createAiService>;
 
+// The providers whose key can also pay to have recordings transcribed.
+export type AudioProviderId = Extract<ByokProviderId, "openai" | "xai">;
+
 export function createAiService({
   vault,
   store,
@@ -741,29 +744,33 @@ export function createAiService({
     }
   }
 
-  // The connections whose key may pay for OpenAI's audio API: only the user's own API keys.
+  // The connections whose key may pay for a provider's audio API: only the user's own API keys.
   // A ChatGPT plan's sign-in never counts, whatever provider its connection claims.
-  const openAiKeyOwners = () =>
+  const audioKeyOwners = (wanted: AudioProviderId) =>
     store
       .get()
       .connections.filter(
         ({ provider, authKind, status }) =>
-          provider === "openai" && authKind === "api_key" && status === "ready",
+          provider === wanted && authKind === "api_key" && status === "ready",
       );
 
   return {
     state,
-    // For main's transcription engine alone; no window can ask for these. Whether there is
-    // a key it may use, without reading it.
-    openAiKeyStatus(): "ready" | "disabled" | "missing" {
-      if (openAiKeyOwners().length === 0) return "missing";
+    // For main's transcription engines alone; no window can ask for these. Whether there is
+    // a key they may use, without reading it.
+    audioKeyStatus(provider: AudioProviderId): "ready" | "disabled" | "missing" {
+      if (audioKeyOwners(provider).length === 0) return "missing";
       return store.get().preferences.enabled ? "ready" : "disabled";
     },
-    openAiApiKey(): string {
+    audioApiKey(provider: AudioProviderId): string {
       if (disposed) throw new AiError("cancelled");
       if (!store.get().preferences.enabled) throw new AiError("disabled");
-      const [owner] = openAiKeyOwners();
-      if (!owner) throw new AiError("auth_invalid", "Add an OpenAI API key in Settings > AI.");
+      const [owner] = audioKeyOwners(provider);
+      if (!owner)
+        throw new AiError(
+          "auth_invalid",
+          `Add an ${provider === "xai" ? "xAI" : "OpenAI"} API key in Settings > AI.`,
+        );
       // Checks the vault's own record of whose key, and what kind, it is.
       return keyFor(owner);
     },

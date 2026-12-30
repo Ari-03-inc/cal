@@ -10,7 +10,7 @@ import { modelStatus, type TranscriptionService } from "./index";
 
 /*
  * Transcription for fixture launches: the real list of models, with Apple Speech and one
- * Whisper ready to use. Nothing is downloaded, run, uploaded or saved.
+ * of Cohere's ready to use. Nothing is downloaded, run, uploaded or saved.
  */
 export function createFixtureTranscription(
   onChange: (state: TranscriptionState) => void,
@@ -24,14 +24,14 @@ export function createFixtureTranscription(
     {
       audio: { appleSpeechStatus: nothing, transcribeApple: nothing },
       models: { files: () => undefined },
-      openAiKey: nothing,
-      openAiAvailability: () => ({ available: false }),
-      deepgramKey: () => undefined,
+      transcribeCpp: "",
+      apiKey: nothing,
+      keyAvailability: () => ({ available: false }),
     },
     () => null,
   ))
     registry.registerEngine(engine);
-  const installed = new Set(["whisper:base.en"]);
+  const installed = new Set(["gguf:cohere-transcribe-2.0-nano"]);
   let added = 0;
   let prefs = {
     selectedModelId: DEFAULT_TRANSCRIPTION_MODEL,
@@ -41,19 +41,22 @@ export function createFixtureTranscription(
   const state = (): TranscriptionState => ({
     ...prefs,
     engines: registry.describeEngines(),
-    models: registry.listModels().map((model) => {
-      const here = model.download === undefined || installed.has(model.id);
-      return modelStatus(model, {
-        installed: here,
-        downloading: false,
-        paused: false,
-        available: here && model.local,
-        ...(!model.local && { availabilityReason: "Fixture launches are offline." }),
-      });
-    }),
+    models: registry
+      .listModels()
+      .filter(({ legacy }) => !legacy)
+      .map((model) => {
+        const here = model.download === undefined || installed.has(model.id);
+        return modelStatus(model, {
+          installed: here,
+          downloading: false,
+          paused: false,
+          available: here && model.local,
+          ...(!model.local && { availabilityReason: "Fixture launches are offline." }),
+        });
+      }),
     failed: [],
     cleanupFailed: [],
-    deepgramConnected: false,
+    connectedEngines: [],
   });
   const changed = async () => {
     onChange(state());
@@ -101,7 +104,7 @@ export function createFixtureTranscription(
         prefs = { ...prefs, selectedModelId: DEFAULT_TRANSCRIPTION_MODEL };
       return changed();
     },
-    setDeepgramKey: offline,
+    setTranscriptionKey: offline,
     retryTranscription: offline,
     retryCleanup: offline,
     setTranscriptionPrefs: async (patch) => {

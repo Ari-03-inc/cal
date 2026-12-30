@@ -4,6 +4,7 @@ import {
   DEFAULT_TRANSCRIPTION_MODEL,
   type EngineAvailability,
   type FetchLike,
+  type TranscriptionEngineInfo,
   TranscriptionEngineRegistry,
   type TranscriptionModelDescriptor,
 } from "@cal/ai";
@@ -17,7 +18,7 @@ import type { AiService } from "../../ai";
 import { readJsonFile, writeJsonFile } from "../../ai/files";
 import { isObject } from "../../ai/input";
 import type { Vault } from "../../ai/vault";
-import { MeetingsError } from "../errors";
+import { MeetingsError, TranscriptionError } from "../errors";
 import { parseTranscriptionPrefs } from "../input";
 import type { MeetingStore } from "../store";
 import { createTranscriptionEngines, type EngineOptions } from "./engines";
@@ -40,7 +41,7 @@ export type TranscriptionCalls = Pick<
   | "deleteModel"
   | "registerCustomModel"
   | "removeCustomModel"
-  | "setDeepgramKey"
+  | "setTranscriptionKey"
   | "retryTranscription"
   | "retryCleanup"
   | "setTranscriptionPrefs"
@@ -55,14 +56,13 @@ export interface TranscriptionService extends TranscriptionCalls {
   wake(): void;
   // Stops using a meeting's audio, before it is deleted.
   forget(meetingId: string): void;
-  // Checks again what can run if AI settings gained or lost an OpenAI key.
+  // Checks again what can run if AI settings gained or lost a key that transcribes too.
   aiChanged(): void;
   // Whether a quit has a job to put back first.
   running(): boolean;
   dispose(): Promise<void>;
 }
 
-const DEEPGRAM = "deepgram";
 // Often enough for a progress bar.
 const PROGRESS_MS = 200;
 
@@ -87,17 +87,18 @@ export function createTranscription({
   onStored,
   onTranscribed,
   fetch,
-  engines = {},
+  engines,
   downloads = {},
+  uploadRetriesMs,
 }: {
   audio: EngineOptions["audio"];
   store: MeetingStore;
   recordingsDir: string;
   dataDir: string;
   prefsFile: string;
-  // Holds the Deepgram key, and nothing else.
+  // Holds the keys Settings > Meetings asks for, by their engine, and nothing else.
   vault: Vault;
-  ai: Pick<AiService, "openAiKeyStatus" | "openAiApiKey">;
+  ai: Pick<AiService, "audioKeyStatus" | "audioApiKey">;
   now(): number;
   onChange(state: TranscriptionState): void;
   // A stored meeting has changed.
@@ -105,9 +106,11 @@ export function createTranscription({
   // A meeting has a new transcript with something in it.
   onTranscribed?(meetingId: string): void;
   fetch?: FetchLike;
-  engines?: Pick<EngineOptions, "run" | "runners" | "searchDirs">;
+  engines: Pick<EngineOptions, "transcribeCpp"> &
+    Partial<Pick<EngineOptions, "run" | "runLines" | "runners" | "searchDirs">>;
   // For tests, which have servers of their own.
   downloads?: Pick<ModelManagerOptions, "allowHost" | "lookup">;
+  uploadRetriesMs?: readonly number[];
 }): TranscriptionService {
   const registry = new TranscriptionEngineRegistry();
   let prefs = parseTranscriptionPrefs(readJsonFile(prefsFile), DEFAULT_TRANSCRIPTION_MODEL);
@@ -125,8 +128,8 @@ export function createTranscription({
     }, PROGRESS_MS).unref();
   };
   // Whose key it is is encrypted along with it, as in the AI vault.
-  const deepgramKey = () => {
-    const secret = vault.get(DEEPGRAM);
+  const ownKey = (engineId: string) => {
+    const secret = vault.get(engineId);
     if (secret === undefined) return undefined;
     let saved: unknown;
     try {
@@ -134,17 +137,19 @@ export function createTranscription({
     } catch {
       // Damaged is as good as gone. The parser's own error would quote the secret.
     }
-    return isObject(saved) && saved.provider === DEEPGRAM && typeof saved.apiKey === "string"
+    return isObject(saved) && saved.provider === engineId && typeof saved.apiKey === "string"
       ? saved.apiKey
       : undefined;
   };
-  const deepgramConnected = () => {
-    try {
-      return deepgramKey() !== undefined;
-    } catch {
-      return false;
-    }
-  };
+  // The engines that have the key they ask for.
+  const connectedEngines = () =>
+    registry.listEngines().flatMap(({ id, keyFrom }) => {
+      try {
+        return keyFrom === "own" && ownKey(id) !== undefined ? [id] : [];
+      } catch {
+        return [];
+      }
+    });
 
   // Errors from the vault and AI service, in terms of this one.
   const translated = <T>(work: () => T): T => {
@@ -156,6 +161,45 @@ export function createTranscription({
     }
   };
 
+  const apiKey = ({ id, displayName, keyFrom }: TranscriptionEngineInfo) =>
+    translated(() => {
+      if (keyFrom === "openai" || keyFrom === "xai") return ai.audioApiKey(keyFrom);
+      const key = ownKey(id);
+      if (key === undefined)
+        throw new TranscriptionError(
+          "auth_missing",
+          `Add your ${displayName} API key in Settings > Meetings.`,
+        );
+      return key;
+    });
+  const keyAvailability = ({
+    id,
+    displayName,
+    keyFrom,
+  }: TranscriptionEngineInfo): EngineAvailability => {
+    if (keyFrom !== "openai" && keyFrom !== "xai")
+      return translated(() => ownKey(id)) === undefined
+        ? {
+            available: false,
+            reason: `Needs your own ${displayName} API key in Settings > Meetings.`,
+          }
+        : { available: true };
+    switch (ai.audioKeyStatus(keyFrom)) {
+      case "ready":
+        return { available: true };
+      case "disabled":
+        return { available: false, reason: "Turn on AI in Settings > AI." };
+      case "missing":
+        return {
+          available: false,
+          reason:
+            keyFrom === "openai"
+              ? "Needs an OpenAI API key in Settings > AI. A ChatGPT plan can't be used."
+              : "Needs an xAI API key in Settings > AI.",
+        };
+    }
+  };
+
   for (const engine of createTranscriptionEngines(
     {
       audio,
@@ -163,21 +207,8 @@ export function createTranscription({
       models: { files: (model) => models.files(model) },
       fetch,
       ...engines,
-      openAiKey: () => translated(ai.openAiApiKey),
-      openAiAvailability: () => {
-        switch (ai.openAiKeyStatus()) {
-          case "ready":
-            return { available: true };
-          case "disabled":
-            return { available: false, reason: "Turn on AI in Settings > AI." };
-          case "missing":
-            return {
-              available: false,
-              reason: "Needs an OpenAI API key in Settings > AI. A ChatGPT plan can't be used.",
-            };
-        }
-      },
-      deepgramKey: () => translated(deepgramKey),
+      apiKey,
+      keyAvailability,
     },
     () => prefs.locale,
   ))
@@ -196,8 +227,9 @@ export function createTranscription({
 
   // What each model's engine said when last asked, so progress can be shown without asking.
   let availability = new Map<string, EngineAvailability>();
-  let connected = false;
-  let openAiKeyStatus = ai.openAiKeyStatus();
+  let connected: readonly string[] = [];
+  const aiKeyStatuses = () => `${ai.audioKeyStatus("openai")} ${ai.audioKeyStatus("xai")}`;
+  let aiKeys = aiKeyStatuses();
   let checks = 0;
   const check = (model: TranscriptionModelDescriptor): Promise<EngineAvailability> =>
     Promise.resolve(registry.getEngine(model.engineId))
@@ -218,7 +250,7 @@ export function createTranscription({
     // A later check knows better.
     if (number !== checks) return;
     availability = new Map(checked);
-    connected = deepgramConnected();
+    connected = connectedEngines();
   }
 
   const worker = createTranscriptionWorker({
@@ -228,6 +260,7 @@ export function createTranscription({
     installed: models.installed,
     prefs: () => ({ ...prefs, selectedModelId: selectedModelId() }),
     now,
+    uploadRetriesMs,
     onProgress: progressed,
     onStored: () => {
       publish();
@@ -251,6 +284,13 @@ export function createTranscription({
       ...(!available && reason !== undefined && { availabilityReason: reason }),
     });
   };
+  // Whether to offer a model at all: one there is a better way to get now, only to those who
+  // have it, or part of it.
+  const offered = (model: TranscriptionModelDescriptor) =>
+    !model.legacy ||
+    model.id === prefs.selectedModelId ||
+    models.installed(model) ||
+    models.progress(model.id) !== undefined;
   // The engine a recording made for model `id` may be uploaded to: none unless that uploads.
   const uploadEngine = (id: string | undefined) => {
     const model = id === undefined ? undefined : registry.getModel(id);
@@ -269,14 +309,14 @@ export function createTranscription({
       ...prefs,
       selectedModelId: selectedModelId(),
       engines: registry.describeEngines(),
-      models: registry.listModels().map(statusOf),
+      models: registry.listModels().filter(offered).map(statusOf),
       ...(activeJob && { activeJob }),
       failed: store.listFailed("transcribe").map(({ originalModelId, ...failed }) => {
         const uploadsTo = uploadEngine(originalModelId);
         return { ...failed, ...(uploadsTo !== undefined && { uploadsTo }) };
       }),
       cleanupFailed: undeleted(),
-      deepgramConnected: connected,
+      connectedEngines: connected,
     };
   };
   const publish = () => onChange(state());
@@ -352,6 +392,8 @@ export function createTranscription({
     },
     async cancelDownload(id) {
       models.cancelDownload(id);
+      // One that was paused is gone at once, with no download to say so.
+      publish();
       return state();
     },
     async deleteModel(id) {
@@ -371,10 +413,12 @@ export function createTranscription({
       return changed();
     },
 
-    async setDeepgramKey(apiKey) {
+    async setTranscriptionKey(engineId, apiKey) {
+      if (registry.getEngine(engineId)?.keyFrom !== "own")
+        throw new MeetingsError("not_found", "That service doesn't take a key here.");
       translated(() => {
-        if (apiKey === null) vault.delete(DEEPGRAM);
-        else vault.set(DEEPGRAM, JSON.stringify({ provider: DEEPGRAM, apiKey }));
+        if (apiKey === null) vault.delete(engineId);
+        else vault.set(engineId, JSON.stringify({ provider: engineId, apiKey }));
       });
       return changed();
     },
@@ -425,9 +469,9 @@ export function createTranscription({
     wake: worker.wake,
     forget: worker.forget,
     aiChanged() {
-      const status = ai.openAiKeyStatus();
-      if (status === openAiKeyStatus) return;
-      openAiKeyStatus = status;
+      const statuses = aiKeyStatuses();
+      if (statuses === aiKeys) return;
+      aiKeys = statuses;
       void changed().catch(() => undefined);
     },
     running: () => worker.active() !== undefined,

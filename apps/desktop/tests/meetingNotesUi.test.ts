@@ -233,7 +233,7 @@ beforeEach(() => {
     models: [],
     failed: [],
     cleanupFailed: [],
-    deepgramConnected: false,
+    connectedEngines: [],
   };
   answer = async () => ({
     overview: "Made just now.",

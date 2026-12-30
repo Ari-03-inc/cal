@@ -7,10 +7,20 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useId, useState } 
  * control on the right. Rows are 44px with a hairline between them.
  */
 
-export function Group({ title, children }: { title?: string; children: ReactNode }) {
+export function Group({
+  title,
+  note,
+  children,
+}: {
+  title?: string;
+  // On everything in the group, under its title.
+  note?: string;
+  children: ReactNode;
+}) {
   return (
     <section className="mb-6">
       {title && <h3 className="mb-1 px-1 text-caption font-medium text-ink-3">{title}</h3>}
+      {note && <p className="mb-1.5 px-1 text-small text-ink-2">{note}</p>}
       <div className="rounded-lg shadow-[inset_0_0_0_1px_var(--cal-grid)]">{children}</div>
     </section>
   );
@@ -24,11 +34,14 @@ export function Intro({ children }: { children: ReactNode }) {
 // The row that shows and hides what follows it.
 export function DisclosureButton({
   label,
+  trailing,
   open,
   controls,
   onToggle,
 }: {
   label: string;
+  // After the label, on the same line.
+  trailing?: ReactNode;
   open: boolean;
   // The id of what it shows.
   controls: string;
@@ -49,17 +62,36 @@ export function DisclosureButton({
         className={`shrink-0 text-ink-3 ${open ? "rotate-90" : ""}`}
       />
       {label}
+      {trailing}
     </button>
   );
 }
 
 // Rows that stay out of sight until asked for.
-export function Disclosure({ label, children }: { label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function Disclosure({
+  label,
+  trailing,
+  defaultOpen = false,
+  children,
+}: {
+  label: string;
+  trailing?: ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const id = useId();
   return (
-    <div className="[&+&]:border-t [&+&]:border-grid">
-      <DisclosureButton label={label} open={open} controls={id} onToggle={() => setOpen(!open)} />
+    <div className="border-grid [&:not(:first-child)]:border-t">
+      <h4>
+        <DisclosureButton
+          label={label}
+          trailing={trailing}
+          open={open}
+          controls={id}
+          onToggle={() => setOpen(!open)}
+        />
+      </h4>
       {open && (
         <div id={id} className="border-t border-grid">
           {children}
@@ -72,15 +104,21 @@ export function Disclosure({ label, children }: { label: string; children: React
 interface RowProps {
   label: string;
   note?: string;
+  // For what the note describes elsewhere.
+  noteId?: string;
   children: ReactNode;
 }
 
-export function Row({ label, note, children }: RowProps) {
+export function Row({ label, note, noteId, children }: RowProps) {
   return (
     <div className="flex min-h-11 items-center gap-4 px-3 py-2 [&+&]:border-t [&+&]:border-grid">
       <div className="min-w-0 flex-1">
         <div className="text-body text-ink">{label}</div>
-        {note && <div className="text-small text-ink-3">{note}</div>}
+        {note && (
+          <div id={noteId} className="text-small text-ink-3">
+            {note}
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>

@@ -96,7 +96,7 @@ export function AiSection() {
             label="AI in Cal"
             note={
               !enabled
-                ? "AI is off. Cal makes no AI requests, and your accounts stay saved."
+                ? "AI is off, and your accounts stay saved. Transcription with a key added in Meetings still works."
                 : justTurnedOn
                   ? undefined // Said just below.
                   : "AI is on. You can turn it off anytime, and your accounts stay saved."
@@ -183,7 +183,7 @@ export function AiSection() {
           </Row>
           <Row
             label="Saved accounts"
-            note="Deletes every API key and sign-in from this Mac, with your chosen models and favorites"
+            note="Deletes the API keys and sign-ins added here, with your chosen models and favorites. Keys added in Meetings stay."
           >
             <ConfirmButton
               label="Remove all accounts"

@@ -107,7 +107,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
           # Offers "Sign in with ChatGPT" in the packaged app (src/main/ai/chatgptAuth.ts).
           MAIN_VITE_ENABLE_CHATGPT_OAUTH: "1"
-        # Only the Swift helpers are built here: scripts/prepare.ts also patches the dev
+        # Only the helpers are built here: scripts/prepare.ts also patches the dev
         # Electron.app, which packaging doesn't use (electron-builder fetches its own).
         # Never publishes: electron-builder uploads the DMG and the zip in parallel,
         # and each upload created its own release under the same tag, leaving the
@@ -115,6 +115,7 @@ jobs:
         run: |
           swift build -c release --package-path native/calkit
           swift build -c release --package-path native/calaudio
+          bun scripts/build-transcribe-cpp.ts
           env -u ELECTRON_RUN_AS_NODE bunx electron-vite build
           CAL_VERSION="$VERSION" bun run build:mcpb
           bunx electron-builder --mac --publish never -c.extraMetadata.version="$VERSION"
@@ -140,6 +141,14 @@ jobs:
             expect "$1" '.[$mic] == true'
             expect "$1/Contents/Resources/calaudio" '. == {($mic): true}'
             expect "$1/Contents/Resources/calkit" 'has($mic) | not'
+            expect "$1/Contents/Resources/transcribe-cli" '. == {}'
+            "$1/Contents/Resources/transcribe-cli" --help > /dev/null 2>&1
+            # Nothing of the runner's own, which no user's Mac has.
+            if otool -L "$1/Contents/Resources/transcribe-cli" | tail -n +2 |
+              grep -vE '^[[:space:]]+(/System/Library|/usr/lib)/'; then
+              echo "::error::transcribe-cli needs a library that isn't part of macOS"
+              exit 1
+            fi
             for helper in "$1"/Contents/Frameworks/*.app; do
               expect "$helper" 'has($mic) | not'
             done

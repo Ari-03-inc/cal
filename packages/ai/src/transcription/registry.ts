@@ -44,10 +44,11 @@ export class TranscriptionEngineRegistry {
   }
   // The engines without what runs them, for windows.
   describeEngines(): TranscriptionEngineInfo[] {
-    return this.listEngines().map(({ id, displayName, local, customSpec }) => ({
+    return this.listEngines().map(({ id, displayName, local, keyFrom, customSpec }) => ({
       id,
       displayName,
       local,
+      ...(keyFrom && { keyFrom }),
       ...(customSpec && { customSpec }),
     }));
   }
