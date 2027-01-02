@@ -2,7 +2,7 @@ name: Retry Release
 
 # When GitHub has no Mac free it gives up on a job after 15 minutes ("The job was not
 # acquired by Runner"). This runs such a Release's dropped jobs again, where release.yml puts
-# them on Blacksmith's Macs. It does so once. A job that started and then failed is a real
+# the Mac app's on Blacksmith's Macs (the iOS app's always runs there). It does so once. A job that started and then failed is a real
 # failure and is left alone, and so is a run whose branch has moved on: the newer commit has
 # its own run.
 #
