@@ -8,9 +8,10 @@ name: Release
 # a run artifact, and a nightly leaves the .ipa too (the files themselves, not zipped).
 # Only main publishes.
 #
-# The Mac jobs run on GitHub's runners first, which are free for a public repo. GitHub often
+# The Mac app builds on GitHub's runners first, which are free for a public repo. GitHub often
 # has no Mac to give and drops a job that has waited 15 minutes for one, so any rerun uses
 # Blacksmith's (docs.blacksmith.sh), which are paid. retry-release.yml reruns dropped jobs.
+# The iOS app always builds on Blacksmith: about 8 minutes there and 23 on GitHub's.
 #
 # Secrets: MAC_CERT_P12 (base64 Developer ID Application certificate + key) and
 # MAC_CERT_PASSWORD; IOS_DEV_CERT_P12 (base64 Apple Development certificate + key)
@@ -30,7 +31,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
@@ -45,7 +46,7 @@ jobs:
       # Always plain x.y.z, as iOS requires; the run number is iOS's build number.
       release: ${{ steps.version.outputs.release }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # The major.minor in apps/desktop/package.json, then one past the newest
       # v<major>.<minor>.* tag, so main's releases count up without gaps. A nightly
       # is named for the release it precedes, which semver orders after it, so an
@@ -73,13 +74,15 @@ jobs:
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 60
+    permissions:
+      contents: write # tags and publishes the release
     env:
       VERSION: ${{ needs.version.outputs.version }}
       # Expo SDK 58 needs Xcode 26.4 or later; pinned so a runner image change can't move it.
       XCODE: /Applications/Xcode_26.6.app
     steps:
-      - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
@@ -90,6 +93,13 @@ jobs:
           xcodebuild -version
       - name: Test the audio recorder
         run: swift test --package-path apps/desktop/native/calaudio
+      # Compiling it takes about 90 seconds. build-transcribe-cpp.ts checks what it finds here
+      # against its own sources and builds it again if they differ.
+      - name: Cache the transcription engine
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/native/transcribe-cpp/.build
+          key: transcribe-cpp-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/scripts/build-transcribe-cpp.ts', 'apps/desktop/native/transcribe-cpp/words.patch') }}
       - name: App Store Connect key
         env:
           ASC_KEY: ${{ secrets.ASC_KEY }}
@@ -161,6 +171,11 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" Cal-*.dmg
           verify "$RUNNER_TEMP/dmg/Cal.app"
           hdiutil detach "$RUNNER_TEMP/dmg"
+      # The copy from the zip, which is what the updater installs.
+      - name: Open the packaged app
+        working-directory: apps/desktop
+        timeout-minutes: 5
+        run: bun scripts/open-packaged.ts "$RUNNER_TEMP/zip/Cal.app"
       # The tag names the commit that was built, even if main has moved on since.
       - name: Tag the release
         if: env.PUBLISH == 'true'
@@ -194,7 +209,7 @@ jobs:
             gh release create "v$VERSION" "${files[@]}" --verify-tag --latest="$latest" \
               --title "$VERSION" --notes "$(git log -1 --format=%B "$GITHUB_SHA")"
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: apps/desktop/release/Cal-*.dmg
           archive: false
@@ -203,15 +218,15 @@ jobs:
     needs: version
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     # App Store Connect takes only iOS 27 SDK builds from April 2027, and the iOS 27 SDK
-    # ships with Xcode 27, which GitHub has only on its xcode-27 image.
-    runs-on: ${{ github.run_attempt == 1 && 'xcode-27' || 'blacksmith-6vcpu-macos-27' }}
+    # ships with Xcode 27.
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 60
     env:
       # Pinned so a runner image change can't move it.
       XCODE: /Applications/Xcode_27.2.app
     steps:
-      - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
@@ -280,7 +295,7 @@ jobs:
           if [ "$DESTINATION" = export ]; then
             mv "$RUNNER_TEMP"/export/*.ipa "$RUNNER_TEMP/Cal-$VERSION.ipa"
           fi
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.PUBLISH != 'true'
         with:
           path: ${{ runner.temp }}/Cal-${{ needs.version.outputs.version }}.ipa
